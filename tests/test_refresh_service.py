@@ -13,6 +13,8 @@ import pytest
 
 pytest.importorskip("homeassistant")
 
+from homeassistant.config_entries import ConfigEntryState  # noqa: E402
+
 from homeassistant.exceptions import HomeAssistantError  # noqa: E402
 
 from orbit_bhyve import refresh as rf  # noqa: E402
@@ -52,6 +54,10 @@ class _FakeEntry:
     def __init__(self, data):
         self.entry_id = "entry-1"
         self.data = data
+        # Not loaded, so the flow reloads it explicitly. A loaded entry picks
+        # the change up through its update listener instead (see
+        # test_ha_setup.py).
+        self.state = ConfigEntryState.NOT_LOADED
         self.reauth_started = 0
 
     def async_start_reauth(self, hass):

@@ -120,14 +120,18 @@ def _real_device(cls, hardware, stations):
 
 
 def _setup_platform(module, *devices):
-    from orbit_bhyve.const import DOMAIN
+    from orbit_bhyve.coordinator import EntryRuntime
 
     coords = {
         d.cloud_id: _ListenerCoord(device=d, data=None, last_update_success=True, listeners=[])
         for d in devices
     }
-    hass = SimpleNamespace(data={DOMAIN: {"e1": SimpleNamespace(coordinators=coords)}})
-    entry = SimpleNamespace(entry_id="e1", async_on_unload=lambda cb: None)
+    hass = SimpleNamespace(data={})
+    entry = SimpleNamespace(
+        entry_id="e1",
+        async_on_unload=lambda cb: None,
+        runtime_data=EntryRuntime(coordinators=coords),
+    )
     added: list = []
     asyncio.run(module.async_setup_entry(hass, entry, added.extend))
     return added
@@ -139,12 +143,16 @@ def test_skip_zone_button_only_on_multi_station_units():
 
     xd = _real_device(BHyveHT34ADevice, "HT34A-0001", 4)
     g2 = _real_device(BHyveHT25G2Device, "HT25G2-0001", 1)
-    names = {(e.coordinator.device.hardware, e.name) for e in _setup_platform(button, xd, g2)}
-    assert ("HT34A-0001", "Skip zone") in names
-    assert ("HT25G2-0001", "Skip zone") not in names
+    # Names come from strings.json now, so match on key + placeholder.
+    names = {
+        (e.coordinator.device.hardware, e.translation_key, e.translation_placeholders.get("letter"))
+        for e in _setup_platform(button, xd, g2)
+    }
+    assert ("HT34A-0001", "skip_zone", None) in names
+    assert ("HT25G2-0001", "skip_zone", None) not in names
     for hw in ("HT34A-0001", "HT25G2-0001"):
         for letter in "ABCD":
-            assert (hw, f"Run program {letter}") in names
+            assert (hw, "run_program", letter) in names
 
 
 def test_skip_zone_button_available_only_while_watering():
@@ -265,11 +273,15 @@ def test_sensor_setup_gates_new_protobuf_sensors(monkeypatch):
     xd = _real_device(BHyveHT34ADevice, "HT34A-0001", 4)
     mesh = _real_device(BHyveHT25Device, "HT25-0000", 1)
     mesh.cloud_id = "cloud-mesh"
-    names = {(e.coordinator.device.hardware, e.name) for e in _setup_platform(sensor, xd, mesh)}
-    assert ("HT34A-0001", "Battery (device reported)") in names
-    assert ("HT25-0000", "Battery (device reported)") not in names
+    # Names come from strings.json now, so match on the translation key.
+    names = {
+        (e.coordinator.device.hardware, e.translation_key)
+        for e in _setup_platform(sensor, xd, mesh)
+    }
+    assert ("HT34A-0001", "battery_device") in names
+    assert ("HT25-0000", "battery_device") not in names
     # Both families report firmware: #23 on protobuf, the device-info reply on mesh.
-    assert ("HT34A-0001", "Firmware version") in names
-    assert ("HT25-0000", "Firmware version") in names
-    assert not any(n == "Rain sensor" for _hw, n in names)  # never reported
+    assert ("HT34A-0001", "firmware_version") in names
+    assert ("HT25-0000", "firmware_version") in names
+    assert not any(n == "rain_sensor" for _hw, n in names)  # never reported
 

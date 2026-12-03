@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import time
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 from homeassistant.components.sensor import (
     RestoreSensor,
@@ -17,7 +17,6 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     EntityCategory,
     PERCENTAGE,
@@ -30,10 +29,9 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .coordinator import BHyveDeviceCoordinator
+from .coordinator import BHyveConfigEntry, BHyveDeviceCoordinator
 from .devices.base import (
     PROGRAM_SLOTS,
     SLOT_LETTERS,
@@ -42,8 +40,13 @@ from .devices.base import (
     accumulate_gallons,
 )
 from .devices import BHyveHT25Device
+from .devices.mesh import MeshDeviceInfo
 from .devices.protobuf import BHyveProtobufDevice
 from .devices.status import RAIN_SENSOR_STATES, app_flow_gpm, flow_gallons
+from .entity import BHyveEntity
+
+# Read-only platform fed by the coordinator.
+PARALLEL_UPDATES = 0
 
 _WEEKDAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 
@@ -61,82 +64,85 @@ def _fmt_days(summary: ProgramSummary) -> str:
             base += f" from {summary.interval_anchor[:10]}"
         return base
     return {"odd": "Odd days", "even": "Even days", "once": "Once"}.get(
-        summary.day_mode, str(summary.day_mode)
+        summary.day_mode or "", str(summary.day_mode)
     )
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: BHyveConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    runtime = hass.data[DOMAIN][entry.entry_id]
-    entities: list[SensorEntity] = []
-    for coord in runtime.coordinators.values():
-        device = coord.device
-        # Every BLE device reports battery over RX; create both sensors so the
-        # percent entity exists regardless of whether the cloud snapshot
-        # happened to include a pct (the XD reports mv-only). Hubs / key-less
-        # records have no BLE connection and no battery/signal to read.
-        if device.connection is None:
-            continue
-        entities.append(BHyveBatterySensor(coord))
-        entities.append(BHyveBatteryVoltageSensor(coord))
-        entities.append(BHyveRssiSensor(coord))
-        entities.append(BHyveLastSuccessfulPollSensor(coord))
-        entities.append(BHyveConsecutiveTimeoutsSensor(coord))
-        entities.append(BHyveWateringEndsSensor(coord))
-        # Rain delay + watering programs are protobuf-family (HT34A/HT25G2)
-        # capabilities.
-        if isinstance(device, BHyveProtobufDevice):
-            entities.append(BHyveDeviceStatusSensor(coord))
-            entities.append(BHyveRainDelayEndsSensor(coord))
-            entities.append(BHyveNextRunSensor(coord))
-            for letter in UI_SLOTS:
-                entities.append(BHyveProgramSummarySensor(coord, letter))
-            # Device-reported versions (#23 DeviceInfo, read about daily).
-            entities.append(BHyveFirmwareVersionSensor(coord))
-            # Device's own battery gauge (#16.#14.#2/#4), beside the mV-derived one.
-            entities.append(BHyveDeviceBatterySensor(coord))
-            # Rain sensor (#16.#17): only once the device reports one.
-            _add_rain_sensor_when_reported(hass, entry, coord, async_add_entities)
-        # Flow-rate gauge only for models with a flow sensor (Gen2, not the XD).
-        if getattr(device, "has_flow", False):
-            entities.append(BHyveFlowRateSensor(coord))
-            entities.append(BHyveWaterUsedSensor(coord))
-            entities.append(BHyveDeviceFlowRateSensor(coord))
-        # Gen1 (HT25) inline flow meter. The entities exist whenever the model
-        # has one — a runtime switch can't create entities after
-        # async_setup_entry, and the options flow deliberately doesn't reload
-        # (see __init__._async_update_listener) — so they report `unavailable`
-        # while the Flow measurement switch is off, which is truthful: the
-        # device genuinely isn't measuring.
+    @callback
+    def _add(coordinators: list[BHyveDeviceCoordinator]) -> None:
+        entities: list[SensorEntity] = []
+        for coord in coordinators:
+            entities.extend(_device_sensors(hass, entry, coord, async_add_entities))
+        async_add_entities(entities)
+
+    entry.runtime_data.async_add_platform(_add)
+
+
+def _device_sensors(
+    hass: HomeAssistant,
+    entry: BHyveConfigEntry,
+    coord: BHyveDeviceCoordinator,
+    async_add_entities: AddEntitiesCallback,
+) -> list[SensorEntity]:
+    device = coord.device
+    # Every BLE device reports battery over RX; create both sensors so the
+    # percent entity exists regardless of whether the cloud snapshot
+    # happened to include a pct (the XD reports mv-only). Hubs / key-less
+    # records have no BLE connection and no battery/signal to read.
+    if device.connection is None:
+        return []
+    entities: list[SensorEntity] = [
+        BHyveBatterySensor(coord),
+        BHyveBatteryVoltageSensor(coord),
+        BHyveRssiSensor(coord),
+        BHyveLastSuccessfulPollSensor(coord),
+        BHyveConsecutiveTimeoutsSensor(coord),
+        BHyveWateringEndsSensor(coord),
+    ]
+    # Rain delay + watering programs are protobuf-family (HT34A/HT25G2)
+    # capabilities.
+    if isinstance(device, BHyveProtobufDevice):
+        entities.append(BHyveDeviceStatusSensor(coord))
+        entities.append(BHyveRainDelayEndsSensor(coord))
+        entities.append(BHyveNextRunSensor(coord))
+        for letter in UI_SLOTS:
+            entities.append(BHyveProgramSummarySensor(coord, letter))
+        # Device-reported versions (#23 DeviceInfo, read about daily).
+        entities.append(BHyveFirmwareVersionSensor(coord))
+        # Device's own battery gauge (#16.#14.#2/#4), beside the mV-derived one.
+        entities.append(BHyveDeviceBatterySensor(coord))
+        # Rain sensor (#16.#17): only once the device reports one.
+        _add_rain_sensor_when_reported(hass, entry, coord, async_add_entities)
+    # Flow-rate gauge only for models with a flow sensor (Gen2, not the XD).
+    if getattr(device, "has_flow", False):
+        entities.append(BHyveFlowRateSensor(coord))
+        entities.append(BHyveWaterUsedSensor(coord))
+        entities.append(BHyveDeviceFlowRateSensor(coord))
+    # Gen1 (HT25) inline flow meter. The entities exist whenever the model
+    # has one — a runtime switch can't create entities after
+    # async_setup_entry, and the options flow deliberately doesn't reload
+    # (see __init__._async_update_listener) — so they report `unavailable`
+    # while the Flow measurement switch is off, which is truthful: the
+    # device genuinely isn't measuring.
+    if device.has_flow_gen1:
+        entities.append(BHyveGen1FlowRateSensor(coord))
+        entities.append(BHyveGen1WaterUsedSensor(coord))
+    # Mesh (HT25) settings and diagnostics decoded from the d7-47 replies.
+    if isinstance(device, BHyveHT25Device):
+        entities.append(BHyveRainDelayEndsSensor(coord))
+        entities.append(BHyveMeshFirmwareSensor(coord))
         if device.has_flow_gen1:
-            entities.append(BHyveGen1FlowRateSensor(coord))
-            entities.append(BHyveGen1WaterUsedSensor(coord))
-        # Mesh (HT25) settings and diagnostics decoded from the d7-47 replies.
-        if isinstance(device, BHyveHT25Device):
-            entities.append(BHyveRainDelayEndsSensor(coord))
-            entities.append(BHyveMeshFirmwareSensor(coord))
-            if device.has_flow_gen1:
-                entities.append(BHyveLastRunWaterSensor(coord))
-    async_add_entities(entities)
+            entities.append(BHyveLastRunWaterSensor(coord))
+    return entities
 
 
-class _BHyveDeviceSensorBase(CoordinatorEntity[BHyveDeviceCoordinator], SensorEntity):
-    _attr_has_entity_name = True
-
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        device = coordinator.device
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, device.cloud_id)},
-            "name": device.name,
-            "manufacturer": "Orbit Irrigation",
-            "model": device.hardware,
-            "sw_version": device.firmware,
-            "connections": {("mac", device.mac)} if device.mac else set(),
-        }
+class _BHyveDeviceSensorBase(BHyveEntity, SensorEntity):
+    """Sensor of one device; `key` is its unique_id suffix."""
 
 
 class _RestoreLastValueSensor(_BHyveDeviceSensorBase, RestoreSensor):
@@ -146,9 +152,9 @@ class _RestoreLastValueSensor(_BHyveDeviceSensorBase, RestoreSensor):
     no longer seed battery from the cloud, this is what fills the startup gap. A
     live device value always wins; `self._restored_value` is only the fallback."""
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        self._restored_value: float | None = None
+    def __init__(self, coordinator: BHyveDeviceCoordinator, key: str) -> None:
+        super().__init__(coordinator, key)
+        self._restored_value: Any = None
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -158,15 +164,14 @@ class _RestoreLastValueSensor(_BHyveDeviceSensorBase, RestoreSensor):
 
 
 class BHyveBatterySensor(_RestoreLastValueSensor):
+    _attr_translation_key = "battery"
+    _tracks_reachability = False
     _attr_device_class = SensorDeviceClass.BATTERY
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_state_class = SensorStateClass.MEASUREMENT
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        device = coordinator.device
-        self._attr_unique_id = f"{device.unique_id}_battery"
-        self._attr_name = "Battery"
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "battery")
 
     @property
     def native_value(self) -> float | None:
@@ -178,16 +183,15 @@ class BHyveBatterySensor(_RestoreLastValueSensor):
 
 
 class BHyveBatteryVoltageSensor(_RestoreLastValueSensor):
+    _attr_translation_key = "battery_voltage"
+    _tracks_reachability = False
     _attr_device_class = SensorDeviceClass.VOLTAGE
     _attr_native_unit_of_measurement = UnitOfElectricPotential.MILLIVOLT
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_entity_registry_enabled_default = False
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        device = coordinator.device
-        self._attr_unique_id = f"{device.unique_id}_battery_mv"
-        self._attr_name = "Battery voltage"
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "battery_mv")
 
     @property
     def native_value(self) -> float | None:
@@ -196,17 +200,16 @@ class BHyveBatteryVoltageSensor(_RestoreLastValueSensor):
 
 
 class BHyveRssiSensor(_BHyveDeviceSensorBase):
+    _attr_translation_key = "signal_strength"
+    _tracks_reachability = False
     _attr_device_class = SensorDeviceClass.SIGNAL_STRENGTH
     _attr_native_unit_of_measurement = SIGNAL_STRENGTH_DECIBELS_MILLIWATT
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_entity_registry_enabled_default = False
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        device = coordinator.device
-        self._attr_unique_id = f"{device.unique_id}_rssi"
-        self._attr_name = "Signal strength"
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "rssi")
 
     @property
     def native_value(self) -> int | None:
@@ -229,20 +232,17 @@ class BHyveFlowRateSensor(_BHyveDeviceSensorBase):
     raw counter can't be a passive meter here. See docs/ble_protocol.md.
     """
 
+    _attr_translation_key = "flow_rate"
     _attr_device_class = SensorDeviceClass.VOLUME_FLOW_RATE
     _attr_native_unit_of_measurement = UnitOfVolumeFlowRate.GALLONS_PER_MINUTE
     _attr_state_class = SensorStateClass.MEASUREMENT
-    _attr_icon = "mdi:water"
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        device = coordinator.device
-        self._attr_unique_id = f"{device.unique_id}_flow_rate"
-        self._attr_name = "Flow rate"
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "flow_rate")
 
     @property
     def native_value(self) -> float | None:
-        state = self.coordinator.data or self.coordinator.device.state
+        state = self._state
         return state.flow_gpm
 
 class BHyveWaterUsedSensor(_RestoreLastValueSensor):
@@ -271,17 +271,14 @@ class BHyveWaterUsedSensor(_RestoreLastValueSensor):
     consumed here.
     """
 
+    _attr_translation_key = "water_used"
     _attr_device_class = SensorDeviceClass.WATER
     _attr_native_unit_of_measurement = UnitOfVolume.GALLONS
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
-    _attr_icon = "mdi:water"
     _attr_suggested_display_precision = 2
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        device = coordinator.device
-        self._attr_unique_id = f"{device.unique_id}_water_used"
-        self._attr_name = "Water used"
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "water_used")
         self._total = 0.0
         self._last_update: float | None = None  # time.monotonic()
         self._prev_gpm: float | None = None
@@ -303,7 +300,7 @@ class BHyveWaterUsedSensor(_RestoreLastValueSensor):
             self._total = accumulate_gallons(
                 self._total, self._prev_gpm, now - self._last_update, cap
             )
-        state = self.coordinator.data or self.coordinator.device.state
+        state = self._state
         self._last_update = now
         self._prev_gpm = state.flow_gpm
         self._prev_watering = bool(state.is_watering)
@@ -327,27 +324,24 @@ class BHyveDeviceFlowRateSensor(_BHyveDeviceSensorBase):
     only advances while subscribed, so the volume undercounts a whole run.
     """
 
+    _attr_translation_key = "flow_rate_device"
     _attr_device_class = SensorDeviceClass.VOLUME_FLOW_RATE
     _attr_native_unit_of_measurement = UnitOfVolumeFlowRate.GALLONS_PER_MINUTE
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_entity_registry_enabled_default = False
-    _attr_icon = "mdi:water"
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        device = coordinator.device
-        self._attr_unique_id = f"{device.unique_id}_flow_rate_device"
-        self._attr_name = "Flow rate (device)"
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "flow_rate_device")
 
     @property
     def native_value(self) -> float | None:
-        state = self.coordinator.data or self.coordinator.device.state
+        state = self._state
         return app_flow_gpm(state.flow_gpm_device, state.flow_hz)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        state = self.coordinator.data or self.coordinator.device.state
+        state = self._state
         if state.flow_gpm_device is not None:
             source = "reported"
         elif state.flow_hz is not None:
@@ -368,18 +362,15 @@ class BHyveDeviceFlowRateSensor(_BHyveDeviceSensorBase):
 class BHyveRainDelayEndsSensor(_BHyveDeviceSensorBase):
     """Timestamp when the active rain delay expires; None when off."""
 
+    _attr_translation_key = "rain_delay_ends"
     _attr_device_class = SensorDeviceClass.TIMESTAMP
-    _attr_icon = "mdi:weather-rainy"
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        device = coordinator.device
-        self._attr_unique_id = f"{device.unique_id}_rain_delay_ends"
-        self._attr_name = "Rain delay ends"
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "rain_delay_ends")
 
     @property
     def native_value(self) -> datetime | None:
-        state = self.coordinator.data or self.coordinator.device.state
+        state = self._state
         return state.rain_delay_ends
 
 
@@ -403,64 +394,56 @@ class BHyveDeviceStatusSensor(_BHyveDeviceSensorBase):
     only shows up as START failing to confirm. An unmapped value reads
     `unknown`; the raw number rides along as an attribute either way."""
 
+    _attr_translation_key = "device_status"
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = list(dict.fromkeys(DEVICE_STATUS_STATES.values()))
     _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _attr_translation_key = "device_status"
-    _attr_icon = "mdi:list-status"
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        device = coordinator.device
-        self._attr_unique_id = f"{device.unique_id}_device_status"
-        self._attr_name = "Status"
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "device_status")
 
     @property
     def native_value(self) -> str | None:
-        state = self.coordinator.data or self.coordinator.device.state
-        return DEVICE_STATUS_STATES.get(state.device_status)
+        status = self._state.device_status
+        return None if status is None else DEVICE_STATUS_STATES.get(status)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        state = self.coordinator.data or self.coordinator.device.state
+        state = self._state
         return {"raw_device_status": state.device_status}
 
 
 class BHyveLastSuccessfulPollSensor(_BHyveDeviceSensorBase):
     """Timestamp of the last successful BLE status poll (#15{})."""
 
+    _attr_translation_key = "last_successful_poll"
+    _tracks_reachability = False
     _attr_device_class = SensorDeviceClass.TIMESTAMP
     _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _attr_icon = "mdi:clock-check-outline"
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        device = coordinator.device
-        self._attr_unique_id = f"{device.unique_id}_last_successful_poll"
-        self._attr_name = "Last successful poll"
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "last_successful_poll")
 
     @property
     def native_value(self) -> datetime | None:
-        state = self.coordinator.data or self.coordinator.device.state
+        state = self._state
         return state.last_successful_poll
 
 
 class BHyveConsecutiveTimeoutsSensor(_BHyveDeviceSensorBase):
     """Number of consecutive failed BLE status polls."""
 
+    _attr_translation_key = "consecutive_timeouts"
+    _tracks_reachability = False
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _attr_icon = "mdi:counter"
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        device = coordinator.device
-        self._attr_unique_id = f"{device.unique_id}_consecutive_timeouts"
-        self._attr_name = "Consecutive timeouts"
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "consecutive_timeouts")
 
     @property
     def native_value(self) -> int:
-        state = self.coordinator.data or self.coordinator.device.state
+        state = self._state
         return state.consecutive_timeouts
 
 
@@ -472,18 +455,15 @@ class BHyveWateringEndsSensor(_BHyveDeviceSensorBase):
     when the valve is idle. The coordinator arms expected_off_at on start,
     re-anchors it via the drift-guard, and clears it on close."""
 
+    _attr_translation_key = "watering_ends"
     _attr_device_class = SensorDeviceClass.TIMESTAMP
-    _attr_icon = "mdi:sprinkler"
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        device = coordinator.device
-        self._attr_unique_id = f"{device.unique_id}_watering_ends"
-        self._attr_name = "Watering ends"
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "watering_ends")
 
     @property
     def native_value(self) -> datetime | None:
-        state = self.coordinator.data or self.coordinator.device.state
+        state = self._state
         return state.expected_off_at
 
 
@@ -491,23 +471,20 @@ class BHyveNextRunSensor(_BHyveDeviceSensorBase):
     """When the next scheduled program run starts (#16.#10), None when none is
     armed. The `programs` attribute lists which slot(s) start then (#16.#9)."""
 
+    _attr_translation_key = "next_run"
     _attr_device_class = SensorDeviceClass.TIMESTAMP
-    _attr_icon = "mdi:calendar-clock"
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        device = coordinator.device
-        self._attr_unique_id = f"{device.unique_id}_next_run"
-        self._attr_name = "Next run"
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "next_run")
 
     @property
     def native_value(self) -> datetime | None:
-        state = self.coordinator.data or self.coordinator.device.state
+        state = self._state
         return state.next_start_at
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        state = self.coordinator.data or self.coordinator.device.state
+        state = self._state
         flags = state.next_start_flags or 0
         slots = [SLOT_LETTERS[b + 1] for b in range(6) if flags & (1 << b) and (b + 1) in SLOT_LETTERS]
         return {"programs": slots}
@@ -537,16 +514,14 @@ class BHyveGen1FlowRateSensor(_BHyveGen1FlowSensorBase):
     stuck on a low-flow drip zone.
     """
 
+    _attr_translation_key = "gen1_flow_rate"
     _attr_device_class = SensorDeviceClass.VOLUME_FLOW_RATE
     _attr_native_unit_of_measurement = UnitOfVolumeFlowRate.LITERS_PER_MINUTE
     _attr_state_class = SensorStateClass.MEASUREMENT
-    _attr_icon = "mdi:water-flow"
     _attr_suggested_display_precision = 1
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.device.unique_id}_flow_rate_lpm"
-        self._attr_name = "Flow rate"
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "flow_rate_lpm")
 
     @property
     def native_value(self) -> float | None:
@@ -571,16 +546,14 @@ class BHyveGen1WaterUsedSensor(_BHyveGen1FlowSensorBase, _RestoreLastValueSensor
     water and were previously discarded as a baseline.
     """
 
+    _attr_translation_key = "gen1_water_used"
     _attr_device_class = SensorDeviceClass.WATER
     _attr_native_unit_of_measurement = UnitOfVolume.LITERS
     _attr_state_class = SensorStateClass.TOTAL_INCREASING
-    _attr_icon = "mdi:water"
     _attr_suggested_display_precision = 2
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.device.unique_id}_water_used_l"
-        self._attr_name = "Water used"
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "water_used_l")
 
     @property
     def native_value(self) -> float:
@@ -600,19 +573,19 @@ class BHyveProgramSummarySensor(_BHyveDeviceSensorBase):
     the schedule detail (days, start times, per-zone minutes, name) is in the
     attributes. Populated from the idle-poll #10 sync read."""
 
-    _attr_icon = "mdi:calendar-text"
+    _attr_translation_key = "program"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["enabled", "disabled", "empty"]
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator, letter: str):
-        super().__init__(coordinator)
-        device = coordinator.device
+    def __init__(self, coordinator: BHyveDeviceCoordinator, letter: str) -> None:
+        super().__init__(coordinator, f"program_{letter.lower()}")
         self._letter = letter
         self._slot = PROGRAM_SLOTS[letter]
-        self._attr_unique_id = f"{device.unique_id}_program_{letter.lower()}"
-        self._attr_name = f"Program {letter}"
+        self._attr_translation_placeholders = {"letter": letter}
 
     @property
     def _summary(self) -> ProgramSummary | None:
-        state = self.coordinator.data or self.coordinator.device.state
+        state = self._state
         return state.programs.get(self._slot)
 
     @property
@@ -644,25 +617,28 @@ class BHyveMeshFirmwareSensor(_RestoreLastValueSensor):
     the init's read on every connect. Formatted like the cloud record ("0085").
     Hardware version, device type and station count ride along."""
 
-    _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_translation_key = "firmware_version"
-    _attr_icon = "mdi:chip"
+    _tracks_reachability = False
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.device.unique_id}_firmware_version"
-        self._attr_name = "Firmware version"
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "firmware_version")
+
+    @property
+    def _mesh_info(self) -> MeshDeviceInfo | None:
+        # Only set up for mesh (HT25) timers; see _device_sensors.
+        return cast(BHyveHT25Device, self.coordinator.device).mesh_device_info
 
     @property
     def native_value(self) -> str | None:
-        info = self.coordinator.device.mesh_device_info
+        info = self._mesh_info
         if info is None:
-            return self._restored_value
+            return cast("str | None", self._restored_value)
         return f"{info.firmware_version:04d}"
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        info = self.coordinator.device.mesh_device_info
+        info = self._mesh_info
         if info is None:
             return None
         return {
@@ -678,28 +654,31 @@ class BHyveLastRunWaterSensor(_RestoreLastValueSensor):
     and read on Sync / the live status poll. Uses the per-device Flow
     calibration. No state class: one value per run, not a meter."""
 
+    _attr_translation_key = "last_run_water_used"
+    _tracks_reachability = False
     _attr_device_class = SensorDeviceClass.WATER
     _attr_native_unit_of_measurement = UnitOfVolume.LITERS
-    _attr_translation_key = "last_run_water_used"
-    _attr_icon = "mdi:water-check"
     _attr_suggested_display_precision = 2
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.device.unique_id}_last_run_water_l"
-        self._attr_name = "Last run water used"
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "last_run_water_l")
+
+    @property
+    def _device(self) -> BHyveHT25Device:
+        # Only set up for mesh (HT25) timers; see _device_sensors.
+        return cast(BHyveHT25Device, self.coordinator.device)
 
     @property
     def native_value(self) -> float | None:
-        device = self.coordinator.device
+        device = self._device
         run = device.last_run
         if run is None:
-            return self._restored_value
+            return cast("float | None", self._restored_value)
         return round(run.water_volume_ticks / device.flow_counts_per_litre, 2)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
-        run = self.coordinator.device.last_run
+        run = self._device.last_run
         if run is None:
             return None
         return {
@@ -716,24 +695,22 @@ class BHyveFirmwareVersionSensor(_BHyveDeviceSensorBase):
     attributes. Read on an idle poll soon after startup, then about daily;
     `unknown` until the first reply. Not hardware-verified (app schema)."""
 
+    _attr_translation_key = "firmware_version"
+    _tracks_reachability = False
     _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _attr_icon = "mdi:chip"
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        device = coordinator.device
-        self._attr_unique_id = f"{device.unique_id}_firmware_version"
-        self._attr_name = "Firmware version"
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "firmware_version")
 
     @property
     def native_value(self) -> str | None:
-        state = self.coordinator.data or self.coordinator.device.state
+        state = self._state
         info = state.device_info
         return info.fw_version if info is not None else None
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        state = self.coordinator.data or self.coordinator.device.state
+        state = self._state
         info = state.device_info
         if info is None:
             return {}
@@ -753,26 +730,24 @@ class BHyveDeviceBatterySensor(_BHyveDeviceSensorBase):
     chemistry-aware mV gauge; this one is disabled by default as a comparison.
     App schema fields, not yet observed populated."""
 
+    _attr_translation_key = "battery_device"
     _attr_device_class = SensorDeviceClass.BATTERY
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_entity_registry_enabled_default = False
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        device = coordinator.device
-        self._attr_unique_id = f"{device.unique_id}_battery_device"
-        self._attr_name = "Battery (device reported)"
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "battery_device")
 
     @property
     def native_value(self) -> int | None:
-        state = self.coordinator.data or self.coordinator.device.state
+        state = self._state
         return state.battery_pct_device
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        state = self.coordinator.data or self.coordinator.device.state
+        state = self._state
         return {"externally_powered": state.externally_powered}
 
 
@@ -781,26 +756,22 @@ class BHyveRainSensorStatusSensor(_BHyveDeviceSensorBase):
     created once the device reports a rain sensor (see
     _add_rain_sensor_when_reported). App schema field, not yet observed."""
 
+    _attr_translation_key = "rain_sensor"
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options = list(RAIN_SENSOR_STATES.values())
-    _attr_translation_key = "rain_sensor"
-    _attr_icon = "mdi:weather-pouring"
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        device = coordinator.device
-        self._attr_unique_id = f"{device.unique_id}_rain_sensor"
-        self._attr_name = "Rain sensor"
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "rain_sensor")
 
     @property
     def native_value(self) -> str | None:
-        state = self.coordinator.data or self.coordinator.device.state
+        state = self._state
         return state.rain_sensor
 
 
 def _add_rain_sensor_when_reported(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: BHyveConfigEntry,
     coord: BHyveDeviceCoordinator,
     async_add_entities: AddEntitiesCallback,
 ) -> None:

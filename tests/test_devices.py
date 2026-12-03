@@ -1461,8 +1461,11 @@ def test_valve_close_and_open_raise_on_failure():
     valve._station = 1
     valve._default_duration = 600
 
-    with pytest.raises(HomeAssistantError, match="STOP restarted the run"):
+    with pytest.raises(HomeAssistantError) as exc:
         asyncio.run(valve.async_close_valve())
-    with pytest.raises(HomeAssistantError, match="START not confirmed"):
+    assert exc.value.translation_key == "stop_not_confirmed"
+    assert exc.value.translation_placeholders["reason"] == "STOP restarted the run"
+    with pytest.raises(HomeAssistantError) as exc:
         asyncio.run(valve.async_open_valve(duration=120))
+    assert exc.value.translation_key == "start_not_confirmed"
     assert calls["refresh"] == 0

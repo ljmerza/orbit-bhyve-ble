@@ -29,7 +29,7 @@ from bleak_retry_connector import establish_connection
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from . import firmware as fw
@@ -42,7 +42,7 @@ from .connection import (
     heal_proxy_address_type,
 )
 from .const import AES_CHAR, CONF_EMAIL, CONF_PASSWORD, DOMAIN
-from .coordinator import BHyveDeviceCoordinator
+from .coordinator import BHyveDeviceCoordinator, loaded_coordinators
 from .devices import BHyveBleDeviceBase
 
 _LOGGER = logging.getLogger(__name__)
@@ -53,10 +53,18 @@ VERIFY_ATTEMPTS = 3
 # to be one (the action's description says so).
 ADDRESS_ONLY_HARDWARE = "HT25-0000"
 
+
+
+class RecoveryError(Exception):
+    """A recovery step failed. The message lands in the progress notification,
+    never in an action response, so it isn't a translated HomeAssistantError."""
+
+
 # MACs with a recovery in flight, so a second press can't start a parallel one.
 _running: set[str] = set()
 
 _RECOVERY_ERRORS = (
+    RecoveryError,
     HomeAssistantError,
     fw.BootloaderError,
     fw.FirmwareImageError,
@@ -89,12 +97,16 @@ def async_start_recovery_by_address(
 ) -> None:
     """Action path: recover whatever HT25-0000 answers at `address`."""
     mac = address.strip().upper()
-    for coordinator in _coordinators(hass):
+    for coordinator in loaded_coordinators(hass):
         if coordinator.device.mac == mac and coordinator.device.connection is not None:
             if not fw.recovery_supported(coordinator.device.hardware):
-                raise HomeAssistantError(
-                    f"{coordinator.device.name} is {coordinator.device.hardware}; "
-                    "firmware recovery only supports HT25-0000"
+                raise ServiceValidationError(
+                    translation_domain=DOMAIN,
+                    translation_key="recovery_unsupported",
+                    translation_placeholders={
+                        "name": coordinator.device.name,
+                        "hardware": coordinator.device.hardware,
+                    },
                 )
             async_start_recovery(hass, entry, coordinator)
             return
@@ -103,14 +115,6 @@ def async_start_recovery_by_address(
         return await _recover_address(hass, entry, mac, notify, stage)
 
     _start(hass, entry, mac, mac, job, None)
-
-
-def _coordinators(hass: HomeAssistant) -> list[BHyveDeviceCoordinator]:
-    return [
-        coordinator
-        for runtime in hass.data.get(DOMAIN, {}).values()
-        for coordinator in getattr(runtime, "coordinators", {}).values()
-    ]
 
 
 def _start(
@@ -122,7 +126,11 @@ def _start(
     on_done: Callable[[], None] | None,
 ) -> None:
     if mac in _running:
-        raise HomeAssistantError(f"{name}: firmware recovery is already running")
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="recovery_running",
+            translation_placeholders={"name": name},
+        )
     _running.add(mac)
     entry.async_create_background_task(
         hass, _run(hass, mac, name, job, on_done), f"orbit_bhyve firmware recovery {name}"
@@ -178,7 +186,11 @@ async def _run(
 
 
 async def _recover_device(
-    hass, entry, device: BHyveBleDeviceBase, notify: Notify, stage: Stage
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    device: BHyveBleDeviceBase,
+    notify: Notify,
+    stage: Stage,
 ) -> int:
     conn = device.connection
     assert conn is not None
@@ -190,14 +202,16 @@ async def _recover_device(
         return await _verify_by_handshake(conn, device, version, notify)
 
 
-async def _recover_address(hass, entry, mac: str, notify: Notify, stage: Stage) -> int:
+async def _recover_address(
+    hass: HomeAssistant, entry: ConfigEntry, mac: str, notify: Notify, stage: Stage
+) -> int:
     version = await _flash(hass, entry, mac, ADDRESS_ONLY_HARDWARE, notify, stage, None)
     # No network key for a timer that isn't configured, so check the GATT table
     # instead of the AES handshake.
     return await _verify_by_gatt(hass, mac, version, notify)
 
 
-async def _connect(hass, mac: str) -> BleakClient:
+async def _connect(hass: HomeAssistant, mac: str) -> BleakClient:
     # Function-local like connection._open: the bluetooth component drags in
     # usb/pyserial, which the HA-plugin test environment doesn't have.
     from homeassistant.components.bluetooth import async_ble_device_from_address
@@ -207,14 +221,14 @@ async def _connect(hass, mac: str) -> BleakClient:
     heal_proxy_address_type(hass, mac)
     ble_device = async_ble_device_from_address(hass, mac, connectable=True)
     if ble_device is None:
-        raise HomeAssistantError(
+        raise RecoveryError(
             f"{mac} is not in range of any connectable Bluetooth adapter or proxy"
         )
     return await establish_connection(BleakClient, ble_device, mac, max_attempts=3)
 
 
 async def _flash(
-    hass,
+    hass: HomeAssistant,
     entry: ConfigEntry,
     mac: str,
     hardware: str,
@@ -226,7 +240,7 @@ async def _flash(
     client = await _connect(hass, mac)
     try:
         if not fw.is_bootloader(client):
-            raise HomeAssistantError(
+            raise RecoveryError(
                 "the timer is not in its bootloader — refusing to flash a working timer"
             )
         if conn is not None:
@@ -273,7 +287,7 @@ async def _verify_by_handshake(
             await conn.ensure_connected()
         except BleBootloaderMode:
             if attempt == VERIFY_ATTEMPTS:
-                raise HomeAssistantError("the timer is still in its bootloader after install")
+                raise RecoveryError("the timer is still in its bootloader after install")
         except (BleHandshakeError, BleNotConnectable, BleakError, asyncio.TimeoutError, OSError) as err:
             _LOGGER.debug("%s: post-install check %d failed: %s", device.mac, attempt, err)
         else:
@@ -281,36 +295,38 @@ async def _verify_by_handshake(
             return version
         finally:
             await conn.disconnect()
-    raise HomeAssistantError("the timer did not reconnect in normal mode after install")
+    raise RecoveryError("the timer did not reconnect in normal mode after install")
 
 
-async def _verify_by_gatt(hass, mac: str, version: int, notify: Notify) -> int:
+async def _verify_by_gatt(hass: HomeAssistant, mac: str, version: int, notify: Notify) -> int:
     for attempt in range(1, VERIFY_ATTEMPTS + 1):
         notify(f"Installed. Waiting for the timer to reboot (check {attempt}/{VERIFY_ATTEMPTS})…")
         await asyncio.sleep(REBOOT_WAIT_SEC)
         try:
             client = await _connect(hass, mac)
-        except (HomeAssistantError, BleakError, asyncio.TimeoutError, OSError) as err:
+        except (RecoveryError, BleakError, asyncio.TimeoutError, OSError) as err:
             _LOGGER.debug("%s: post-install check %d failed: %s", mac, attempt, err)
             continue
         try:
             if fw.is_bootloader(client):
                 if attempt == VERIFY_ATTEMPTS:
-                    raise HomeAssistantError("the timer is still in its bootloader after install")
+                    raise RecoveryError("the timer is still in its bootloader after install")
                 continue
             chars = {c.uuid for s in client.services for c in s.characteristics}
             if AES_CHAR in chars:
                 return version
         finally:
             await client.disconnect()
-    raise HomeAssistantError("the timer did not come back in normal mode after install")
+    raise RecoveryError("the timer did not come back in normal mode after install")
 
 
-async def _fetch_image(hass, entry: ConfigEntry, hardware: str) -> tuple[bytes, int]:
+async def _fetch_image(
+    hass: HomeAssistant, entry: ConfigEntry, hardware: str
+) -> tuple[bytes, int]:
     email = entry.data.get(CONF_EMAIL)
     password = entry.data.get(CONF_PASSWORD)
     if not (email and password):
-        raise HomeAssistantError("this entry has no saved B-Hyve credentials")
+        raise RecoveryError("this entry has no saved B-Hyve credentials")
 
     client = OrbitCloudClient(async_get_clientsession(hass))
     try:
@@ -318,14 +334,14 @@ async def _fetch_image(hass, entry: ConfigEntry, hardware: str) -> tuple[bytes, 
         meta = await client.get_firmware_update(fw.FIRMWARE_HARDWARE_VERSION[hardware])
         urls = fw.find_download_urls(meta)
         if len(urls) != 1:
-            raise HomeAssistantError(
+            raise RecoveryError(
                 f"expected one download URL in the firmware response, found {len(urls)}"
             )
         image = await client.download(urls[0])
     except CloudAuthError as err:
-        raise HomeAssistantError("the Orbit cloud rejected the saved credentials") from err
+        raise RecoveryError("the Orbit cloud rejected the saved credentials") from err
     except CloudConnectionError as err:
-        raise HomeAssistantError(f"the Orbit cloud is unreachable: {err}") from err
+        raise RecoveryError(f"the Orbit cloud is unreachable: {err}") from err
 
     version = fw.identify_image(image)
     if version is None:

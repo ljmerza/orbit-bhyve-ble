@@ -7,16 +7,85 @@ cloud is never touched at runtime.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from typing import Any, cast
 
-from homeassistant.core import HomeAssistant
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import DEFAULT_POLL_IDLE, DEFAULT_POLL_WATERING
-from .devices import BHyveBleDeviceBase, DeviceState
+from .const import DEFAULT_POLL_IDLE, DEFAULT_POLL_WATERING, DOMAIN
+from .devices import BHyveBleDeviceBase, BHyveHT25Device, DeviceState
+from .devices.protobuf import BHyveProtobufDevice
+from .repairs import async_sync_bootloader_issue
 
 _LOGGER = logging.getLogger(__name__)
+
+# Device-state entities read `unavailable` once this many BLE reaches in a row
+# have failed. One miss is normal for a deep-sleeping AA timer on a marginal
+# proxy link, so a single failed poll still keeps the last-known state.
+UNREACHABLE_AFTER_TIMEOUTS = 3
+
+# UpdateFailed only takes translation kwargs from HA 2024.12 on; hacs.json still
+# declares 2024.6, where it is a plain Exception.
+_UPDATE_FAILED_TRANSLATABLE = issubclass(UpdateFailed, HomeAssistantError)
+
+
+def _update_failed(name: str, err: Exception) -> UpdateFailed:
+    if _UPDATE_FAILED_TRANSLATABLE:
+        return UpdateFailed(
+            translation_domain=DOMAIN,
+            translation_key="update_failed",
+            translation_placeholders={"name": name, "error": str(err)},
+        )
+    return UpdateFailed(f"{name}: {err}")  # pragma: no cover - HA < 2024.12
+
+
+def device_reachable(state: DeviceState) -> bool:
+    """False once the last UNREACHABLE_AFTER_TIMEOUTS reaches all failed."""
+    return state.consecutive_timeouts < UNREACHABLE_AFTER_TIMEOUTS
+
+
+NewDevicesCallback = Callable[[list["BHyveDeviceCoordinator"]], None]
+
+
+@dataclass
+class EntryRuntime:
+    """Lives at entry.runtime_data.
+
+    `records` holds every configured device record the runtime was built from,
+    keyed by cloud_id, including ones build_device skipped (UnsupportedModel),
+    so a later entry update can tell new devices from known ones.
+    """
+
+    coordinators: dict[str, BHyveDeviceCoordinator] = field(default_factory=dict)
+    records: dict[str, dict[str, Any]] = field(default_factory=dict)
+    _platform_callbacks: list[NewDevicesCallback] = field(default_factory=list)
+
+    @callback
+    def async_add_platform(self, add_devices: NewDevicesCallback) -> None:
+        """Let a platform create entities for every device, now and later.
+
+        Called once from each platform's async_setup_entry: it gets the devices
+        already set up straight away, then every device added while the entry
+        is loaded (dynamic-devices).
+        """
+        add_devices(list(self.coordinators.values()))
+        self._platform_callbacks.append(add_devices)
+
+    @callback
+    def async_announce(self, coordinators: list[BHyveDeviceCoordinator]) -> None:
+        """Hand newly-added devices to every platform."""
+        if not coordinators:
+            return
+        for add_devices in self._platform_callbacks:
+            add_devices(coordinators)
+
+
+type BHyveConfigEntry = ConfigEntry[EntryRuntime]
 
 # Grace window past expected_off_at before we declare the cycle finished
 # locally. Covers command-latency between our wall clock and the device's
@@ -34,7 +103,7 @@ class BHyveDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
         *,
         poll_idle_sec: int = DEFAULT_POLL_IDLE,
         poll_watering_sec: int = DEFAULT_POLL_WATERING,
-    ):
+    ) -> None:
         self.device = device
         self.poll_idle = poll_idle_sec
         self.poll_watering = poll_watering_sec
@@ -42,9 +111,14 @@ class BHyveDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
         # every UI change. Valve.async_open_valve reads this to decide the
         # watering duration. None until the NumberEntity registers.
         self.preferred_duration_sec: int | None = None
+        # Logged once on the way down and once on the way back
+        # (log-when-unavailable); see _track_reachability.
+        self._unreachable_logged = False
         super().__init__(
             hass,
             _LOGGER,
+            # config_entry is deliberately not passed: the kwarg only exists
+            # from HA 2024.11 and hacs.json still declares 2024.6.
             name=f"orbit_bhyve {device.name}",
             update_interval=timedelta(seconds=poll_idle_sec),
         )
@@ -57,10 +131,12 @@ class BHyveDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
         """Write a rain delay (0 clears), re-read the device, raise if it did not
         confirm. Shared by the hours number and the preset select so an unconfirmed
         write (issue #52) surfaces as a service error instead of a silent revert."""
+        # Rain-delay entities are only set up for these two families.
+        device = cast(BHyveHT25Device | BHyveProtobufDevice, self.device)
         if minutes <= 0:
-            ok = await self.device.clear_rain_delay()
+            ok = await device.clear_rain_delay()
         else:
-            ok = await self.device.set_rain_delay(minutes)
+            ok = await device.set_rain_delay(minutes)
         await self.async_confirm_write(ok, "rain delay")
 
     async def async_confirm_write(self, ok: bool, action: str) -> None:
@@ -73,8 +149,24 @@ class BHyveDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
         await self.async_request_refresh()
         if not ok:
             raise HomeAssistantError(
-                f"{self.device.name}: {action} write not confirmed (see log)"
+                translation_domain=DOMAIN,
+                translation_key="write_not_confirmed",
+                translation_placeholders={"name": self.device.name, "action": action},
             )
+
+    def _track_reachability(self) -> None:
+        if not device_reachable(self.device.state):
+            if not self._unreachable_logged:
+                _LOGGER.info(
+                    "%s (%s) is unreachable over Bluetooth after %d tries",
+                    self.device.name,
+                    self.device.mac,
+                    self.device.state.consecutive_timeouts,
+                )
+                self._unreachable_logged = True
+        elif self._unreachable_logged:
+            _LOGGER.info("%s (%s) is reachable again", self.device.name, self.device.mac)
+            self._unreachable_logged = False
 
     def _handle_device_state_change(self) -> None:
         """Called from a device notification callback (event loop). Trigger an
@@ -86,7 +178,9 @@ class BHyveDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
         try:
             state = await self.device.refresh_state()
         except Exception as err:
-            raise UpdateFailed(str(err)) from err
+            raise _update_failed(self.device.name, err) from err
+        self._track_reachability()
+        async_sync_bootloader_issue(self.hass, self.device)
         # The device's own timer auto-closes the valve after the duration we
         # commanded; mirror that on the wall clock so the entity doesn't sit
         # stuck-open forever once the BLE connection drops.
@@ -134,3 +228,21 @@ class BHyveDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
         if new_interval != self.update_interval:
             self.update_interval = new_interval
         return state
+
+
+def loaded_entries(hass: HomeAssistant) -> list[BHyveConfigEntry]:
+    """Every orbit_bhyve entry whose runtime_data is set up."""
+    return [
+        entry
+        for entry in hass.config_entries.async_entries(DOMAIN)
+        if entry.state is ConfigEntryState.LOADED
+    ]
+
+
+def loaded_coordinators(hass: HomeAssistant) -> list[BHyveDeviceCoordinator]:
+    """Every device coordinator across the loaded entries."""
+    return [
+        coordinator
+        for entry in loaded_entries(hass)
+        for coordinator in entry.runtime_data.coordinators.values()
+    ]

@@ -8,26 +8,31 @@ from __future__ import annotations
 
 import logging
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .cloud import CloudAuthError, CloudConnectionError, OrbitCloudClient
-from .const import CONF_DEVICES, CONF_EMAIL, CONF_KNOWN_CLOUD_IDS, CONF_PASSWORD
+from .const import CONF_DEVICES, CONF_EMAIL, CONF_KNOWN_CLOUD_IDS, CONF_PASSWORD, DOMAIN
 from .merge import default_selection, merge_device_lists, next_known_ids
 
 _LOGGER = logging.getLogger(__name__)
 
 
 async def async_refresh_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Re-query the cloud and MERGE into entry.data[CONF_DEVICES], then reload.
+    """Re-query the cloud and MERGE into entry.data[CONF_DEVICES].
 
     Same semantics as the reconfigure picker with its defaults accepted:
     currently-kept devices stay, never-seen-before devices are added,
     previously-excluded devices stay excluded, devices the cloud no longer
     returns are kept, and a blank fresh value never clobbers a good stored
     network key or mesh id (see merge.STICKY_FIELDS).
+
+    A loaded entry applies the result through its update listener: new devices
+    are added in place and only a changed record reloads. An entry that isn't
+    loaded (e.g. waiting on a Bluetooth adapter) is reloaded so it picks the
+    new list up.
 
     Returns False if the entry has no usable credentials.
     """
@@ -46,10 +51,16 @@ async def async_refresh_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         # traceback and no reauth card, so start the flow explicitly.
         entry.async_start_reauth(hass)
         raise HomeAssistantError(
-            f"Orbit cloud rejected the saved credentials for {email}"
+            translation_domain=DOMAIN,
+            translation_key="cloud_auth_failed",
+            translation_placeholders={"email": email},
         ) from err
     except CloudConnectionError as err:
-        raise HomeAssistantError(f"Orbit cloud unreachable: {err}") from err
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="cloud_unreachable",
+            translation_placeholders={"error": str(err)},
+        ) from err
 
     stored = list(entry.data.get(CONF_DEVICES, []))
     stored_ids = [r["cloud_id"] for r in stored]
@@ -68,5 +79,6 @@ async def async_refresh_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             CONF_KNOWN_CLOUD_IDS: next_known_ids(known, stored_ids, catalogue_ids),
         },
     )
-    await hass.config_entries.async_reload(entry.entry_id)
+    if entry.state is not ConfigEntryState.LOADED:
+        await hass.config_entries.async_reload(entry.entry_id)
     return True

@@ -62,8 +62,12 @@ def _coordinator(ok: bool):
 
 def test_unconfirmed_set_raises_after_refresh():
     coord, calls = _coordinator(ok=False)
-    with pytest.raises(HomeAssistantError, match="XD: rain delay write not confirmed"):
+    with pytest.raises(HomeAssistantError) as exc:
         asyncio.run(coord.async_apply_rain_delay(120))
+    # Translated: the message is built from strings.json, so check its key and
+    # placeholders rather than the English text.
+    assert exc.value.translation_key == "write_not_confirmed"
+    assert exc.value.translation_placeholders == {"name": "XD", "action": "rain delay"}
     # The refresh still runs so the entity shows the device's real state.
     assert calls == [("set", 120), ("refresh",)]
 
@@ -99,8 +103,9 @@ def test_select_routes_through_helper():
 def test_automatic_watering_switch_raises_when_unconfirmed(method, on):
     coord, calls = _coordinator(ok=False)
     entity = BHyveAutomaticWateringSwitch(coord)
-    with pytest.raises(HomeAssistantError, match="XD: automatic watering write not confirmed"):
+    with pytest.raises(HomeAssistantError) as exc:
         asyncio.run(getattr(entity, method)())
+    assert exc.value.translation_placeholders == {"name": "XD", "action": "automatic watering"}
     assert calls == [("mode", on), ("refresh",)]
 
 
@@ -108,8 +113,9 @@ def test_automatic_watering_switch_raises_when_unconfirmed(method, on):
 def test_program_switch_raises_when_unconfirmed(method, on):
     coord, calls = _coordinator(ok=False)
     entity = BHyveProgramEnableSwitch(coord, "B")
-    with pytest.raises(HomeAssistantError, match="XD: Program B write not confirmed"):
+    with pytest.raises(HomeAssistantError) as exc:
         asyncio.run(getattr(entity, method)())
+    assert exc.value.translation_placeholders == {"name": "XD", "action": "Program B"}
     assert calls == [("program", entity._slot, on), ("refresh",)]
 
 
