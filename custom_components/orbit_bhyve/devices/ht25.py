@@ -31,7 +31,7 @@ from .mesh import (
     run_mode_body,
 )
 from ..connection import BHyveBleConnection
-from .base import BHyveBleDeviceBase, ha_local_now
+from .base import BHyveBleDeviceBase, DeviceState, ha_local_now
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -170,6 +170,11 @@ class BHyveHT25Device(BHyveBleDeviceBase):
     _mode_written_at: float | None = None
     # (seq, msg_id) of every write-ack seen; immutable so instances never share it.
     _write_acks: frozenset[tuple[int, int]] = frozenset()
+    # The last Gen1 flow sample (device-elapsed secs, cumulative ticks) and the
+    # renewal task. Declared only: they're read with getattr defaults.
+    _gen1_last_elapsed: int | None
+    _gen1_last_cum: int | None
+    _flow_sub_task: asyncio.Task[None] | None
 
     @property
     def mesh_address(self) -> bytes:
@@ -380,6 +385,7 @@ class BHyveHT25Device(BHyveBleDeviceBase):
         Tolerates the ESPHome-proxy write-response timeout: the device still
         receives the frame and acks via notification (handled in
         _observe_plaintext), so a write timeout must not fail the service call."""
+        assert self.connection is not None  # callers return early without one
         try:
             notifs = await self.connection.send_actuation(plaintext, drain_ms=1500)
         except TimeoutError:
@@ -392,7 +398,7 @@ class BHyveHT25Device(BHyveBleDeviceBase):
         _LOGGER.debug("%s: %s got %d notifications", self.mac, label, len(notifs))
         return notifs
 
-    async def refresh_state(self):
+    async def refresh_state(self) -> DeviceState:
         """Poll. Default (option off): passive — return the last-known state
         without opening BLE. Connectivity is event-driven (stamped by
         _mark_reached on each actual connect: Sync / start / stop), so the
@@ -523,9 +529,9 @@ class BHyveHT25Device(BHyveBleDeviceBase):
 
         prev_elapsed = getattr(self, "_gen1_last_elapsed", None)
         prev_cum = getattr(self, "_gen1_last_cum", None)
-        dt = None if prev_elapsed is None else elapsed - prev_elapsed
+        dt = None if prev_elapsed is None or prev_cum is None else elapsed - prev_elapsed
 
-        if dt is not None and dt > 0 and cum < prev_cum:
+        if dt is not None and dt > 0 and prev_cum is not None and cum < prev_cum:
             # A u24 counter can't wrap inside any program this hardware runs
             # (16.7M ticks is ~150,000 L at 112 counts/L), so a decrease while
             # the device clock advances is a corrupt or desynced frame. Anchor
@@ -538,7 +544,7 @@ class BHyveHT25Device(BHyveBleDeviceBase):
 
         # dt <= 0 is the first sample of a new run (elapsed counts from START
         # and survives a re-subscribe), so it only anchors.
-        if dt is not None and dt > 0:
+        if dt is not None and dt > 0 and prev_cum is not None:
             # inc == 0 is a legitimate reading (valve open, meter static) and
             # must produce a rate of 0.0, not a held stale value.
             inc = cum - prev_cum
@@ -559,6 +565,7 @@ class BHyveHT25Device(BHyveBleDeviceBase):
         fires nor pays a second connect and 7-step init. A failure here costs
         this run's flow data, never the run itself.
         """
+        assert self.connection is not None  # only called from start_watering
         self.reset_gen1_flow()
         self.connection.hold_open(duration_sec + GEN1_HOLD_GRACE_SEC)
         try:
@@ -853,6 +860,7 @@ class BHyveHT25Device(BHyveBleDeviceBase):
             frames.append(self._build(TYPE_LAST_RUN_READ, SEQ_FLOW_END, b"\x00"))
         if self.manual_preset_sec is None:
             frames.append(self._build(TYPE_MANUAL_PRESET_READ, SEQ_MANUAL_PRESET, b"\x00"))
+        assert self.connection is not None  # callers hold an open session
         for frame in frames:
             try:
                 await self.connection.send(frame, drain_ms=800)

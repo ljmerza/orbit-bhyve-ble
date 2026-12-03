@@ -36,7 +36,7 @@ class CloudKeyNotFound(Exception):
 class OrbitCloudClient:
     """Minimal async wrapper around the Orbit cloud endpoints we use."""
 
-    def __init__(self, session: aiohttp.ClientSession):
+    def __init__(self, session: aiohttp.ClientSession) -> None:
         self._session = session
         self._token: str | None = None
         self._user_id: str | None = None
@@ -77,7 +77,7 @@ class OrbitCloudClient:
                 if resp.status in (400, 401, 403):
                     raise CloudAuthError(f"login rejected (HTTP {resp.status})")
                 resp.raise_for_status()
-                body = await resp.json()
+                body: dict[str, Any] = await resp.json()
         except aiohttp.ClientError as err:
             raise CloudConnectionError(str(err)) from err
 
@@ -98,7 +98,8 @@ class OrbitCloudClient:
                 if resp.status == 401:
                     raise CloudAuthError("session expired")
                 resp.raise_for_status()
-                return await resp.json()
+                devices: list[dict[str, Any]] = await resp.json()
+                return devices
         except aiohttp.ClientError as err:
             raise CloudConnectionError(str(err)) from err
 
@@ -127,7 +128,8 @@ class OrbitCloudClient:
                         last_status = resp.status
                         continue
                     resp.raise_for_status()
-                    return await resp.json()
+                    mesh: dict[str, Any] = await resp.json()
+                    return mesh
             except aiohttp.ClientError as err:
                 raise CloudConnectionError(str(err)) from err
         raise CloudKeyNotFound(

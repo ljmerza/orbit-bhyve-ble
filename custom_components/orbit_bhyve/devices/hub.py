@@ -8,8 +8,12 @@ can see them in the UI; no actuation methods.
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING, Any
 
 from .base import BHyveBleDeviceBase
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -17,7 +21,7 @@ _LOGGER = logging.getLogger(__name__)
 class BHyveHubDevice(BHyveBleDeviceBase):
     """Cloud-only diagnostics for a B-Hyve Wi-Fi hub."""
 
-    def __init__(self, hass, record, **kwargs):
+    def __init__(self, hass: HomeAssistant, record: dict[str, Any], **kwargs: Any) -> None:
         # Hubs intentionally don't open BLE connections — pass empty key to
         # short-circuit the connection-creation path in the base class.
         record = {**record, "network_key": ""}

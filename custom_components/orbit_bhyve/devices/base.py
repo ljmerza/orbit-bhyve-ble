@@ -7,9 +7,12 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ..connection import BHyveBleConnection
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
 from ..const import DEFAULT_FLOW_COUNTS_PER_GALLON
 
 _LOGGER = logging.getLogger(__name__)
@@ -341,12 +344,12 @@ class BHyveBleDeviceBase(abc.ABC):
 
     def __init__(
         self,
-        hass,
+        hass: HomeAssistant,
         record: dict[str, Any],
         *,
         idle_disconnect_sec: int = 60,
         flow_counts_per_gallon: int = DEFAULT_FLOW_COUNTS_PER_GALLON,
-    ):
+    ) -> None:
         self.hass = hass
         # Counts→gallons scale for the flow sensor (Gen2). Configurable per
         # install via the options flow; read_flow divides the counter slope by it.
