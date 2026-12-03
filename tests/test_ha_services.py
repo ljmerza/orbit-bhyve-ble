@@ -96,6 +96,20 @@ async def test_stop_all_tries_every_device(hass: HomeAssistant, entry: Any) -> N
         await call(hass, "stop_all", {})
 
 
+async def test_stop_all_survives_an_unexpected_error(
+    hass: HomeAssistant, entry: Any
+) -> None:
+    # A non-BLE bug in one timer's stop path still lets the rest stop.
+    with (
+        patch(f"{PB}.stop_watering", AsyncMock(side_effect=[ValueError("bad frame"), True])) as pb,
+        patch.object(BHyveHT25Device, "stop_watering", AsyncMock(return_value=True)) as mesh,
+        pytest.raises(HomeAssistantError) as exc,
+    ):
+        await call(hass, "stop_all", {})
+    assert pb.await_count == 2 and mesh.await_count == 1
+    assert exc.value.translation_placeholders == {"names": "Valve g2"}
+
+
 # --- debug probes -------------------------------------------------------------
 
 async def test_probes(hass: HomeAssistant, entry: Any) -> None:

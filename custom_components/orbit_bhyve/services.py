@@ -227,6 +227,11 @@ async def _async_stop_all(hass: HomeAssistant, call: ServiceCall) -> None:
         except BLE_ERRORS as err:
             _LOGGER.warning("stop_all on %s: %s", coord.device.name, err)
             ok = False
+        except Exception:
+            # Anything else (a decode bug in one model's stop path) still
+            # mustn't leave the timers after it running.
+            _LOGGER.exception("stop_all on %s failed", coord.device.name)
+            ok = False
         if not ok:
             failed.append(coord.device.name)
     if failed:
