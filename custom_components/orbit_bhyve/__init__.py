@@ -104,7 +104,7 @@ def _build_coordinator(
             opts.get(CONF_HUB_MESH_OVERRIDES, DEFAULT_HUB_MESH_OVERRIDES)
         ).get(device.mac)
     return BHyveDeviceCoordinator(
-        hass, device,
+        hass, entry, device,
         poll_idle_sec=opts.get(CONF_POLL_IDLE, DEFAULT_POLL_IDLE),
         poll_watering_sec=opts.get(CONF_POLL_WATERING, DEFAULT_POLL_WATERING),
     )

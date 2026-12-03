@@ -122,6 +122,26 @@ async def test_new_device_added_without_reload(hass: HomeAssistant) -> None:
     assert hass.states.get("valve.valve_xd_zone_2") is not None
 
 
+async def test_added_device_coordinator_shuts_down_on_unload(
+    hass: HomeAssistant,
+) -> None:
+    entry = make_entry([G2])
+    await setup(hass, entry)
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_DEVICES: [G2, XD]}
+    )
+    await hass.async_block_till_done()
+    g2_coord = entry.runtime_data.coordinators["g2"]
+    xd_coord = entry.runtime_data.coordinators["xd"]
+    # Built by the update listener, outside setup, and still tied to the entry.
+    assert xd_coord.config_entry is entry
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert xd_coord._shutdown_requested
+    assert g2_coord._shutdown_requested
+
+
 async def test_removed_device_torn_down_without_reload(hass: HomeAssistant) -> None:
     entry = make_entry([G2, XD])
     await setup(hass, entry)

@@ -6,6 +6,7 @@ cloud is never touched at runtime.
 """
 from __future__ import annotations
 
+import inspect
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -32,6 +33,13 @@ UNREACHABLE_AFTER_TIMEOUTS = 3
 # UpdateFailed only takes translation kwargs from HA 2024.12 on; hacs.json still
 # declares 2024.6, where it is a plain Exception.
 _UPDATE_FAILED_TRANSLATABLE = issubclass(UpdateFailed, HomeAssistantError)
+
+# DataUpdateCoordinator takes config_entry from HA 2024.11 on. Before that it
+# only reads the current_entry ContextVar, which is unset when the update
+# listener adds a device later.
+_TAKES_CONFIG_ENTRY = "config_entry" in inspect.signature(
+    DataUpdateCoordinator.__init__
+).parameters
 
 
 def _update_failed(name: str, err: Exception) -> UpdateFailed:
@@ -99,6 +107,7 @@ class BHyveDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
     def __init__(
         self,
         hass: HomeAssistant,
+        entry: BHyveConfigEntry,
         device: BHyveBleDeviceBase,
         *,
         poll_idle_sec: int = DEFAULT_POLL_IDLE,
@@ -114,14 +123,22 @@ class BHyveDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
         # Logged once on the way down and once on the way back
         # (log-when-unavailable); see _track_reachability.
         self._unreachable_logged = False
+        # The entry is passed explicitly, not left to the current_entry
+        # ContextVar: a device added later by the update listener (reconfigure,
+        # refresh_devices, Bluetooth discovery) is built where that isn't set,
+        # and its coordinator would then never shut down on unload and would
+        # ignore the entry's "disable polling" option.
+        kwargs: dict[str, Any] = {"config_entry": entry} if _TAKES_CONFIG_ENTRY else {}
         super().__init__(
             hass,
             _LOGGER,
-            # config_entry is deliberately not passed: the kwarg only exists
-            # from HA 2024.11 and hacs.json still declares 2024.6.
             name=f"orbit_bhyve {device.name}",
             update_interval=timedelta(seconds=poll_idle_sec),
+            **kwargs,
         )
+        if not _TAKES_CONFIG_ENTRY:  # pragma: no cover - HA < 2024.11
+            self.config_entry = entry
+            entry.async_on_unload(self.async_shutdown)
         # A device that learns its state out of band (e.g. an HT25 START/STOP
         # ack notification) pokes us so the valve reflects it now and we switch
         # to the watering cadence — instead of waiting up to poll_idle (5 min).
