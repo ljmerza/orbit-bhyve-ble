@@ -518,3 +518,42 @@ def test_a_stale_cached_table_is_not_mistaken_for_the_bootloader(monkeypatch):
     asyncio.run(conn.ensure_connected())
     assert calls == {"connect": 2, "clear": 1}
     assert conn.in_bootloader is False
+
+
+def test_build_frame_rejects_a_long_payload():
+    with pytest.raises(ValueError):
+        fw.build_frame(fw.FLAG_DATA, b"\x00" * 256)
+
+
+def test_is_bootloader_without_our_service():
+    assert not fw.is_bootloader(_client_with_chars())  # no matching service
+    from types import SimpleNamespace
+
+    services = SimpleNamespace(get_service=lambda uuid: None)
+    assert not fw.is_bootloader(SimpleNamespace(services=services))
+
+
+def test_bootloader_noise_notification_is_ignored():
+    session = fw.BootloaderSession(FakeBootloader())
+    session._on_notify(None, bytearray(b"\x00\x01"))
+    assert not session._event.is_set()
+
+
+def test_upload_gives_up_after_repeated_write_failures():
+    dev = FakeBootloader()
+    dev.fail_writes = set(range(2, 2 + fw.MAX_WRITE_RETRIES + 1))
+    with pytest.raises(BleakError):
+        asyncio.run(_run(dev))
+
+
+def test_upload_aborts_when_a_failed_write_leaves_the_offset_elsewhere():
+    class Drifting(FakeBootloader):
+        async def write_gatt_char(self, char, data, response=None):
+            if data[0] == fw.FLAG_DATA and self._data_writes == 3:
+                self._data_writes += 1
+                self.offset += 1  # neither where the block started nor ended
+                raise BleakError("simulated ambiguous write failure")
+            await super().write_gatt_char(char, data, response)
+
+    with pytest.raises(fw.BootloaderError, match="after failed write"):
+        asyncio.run(_run(Drifting()))

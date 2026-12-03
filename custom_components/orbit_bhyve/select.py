@@ -22,20 +22,21 @@ from __future__ import annotations
 import logging
 
 from homeassistant.components.select import SelectEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
-from .coordinator import BHyveDeviceCoordinator
+from .coordinator import BHyveConfigEntry, BHyveDeviceCoordinator
 from .devices import BHyveHT25Device
 from .devices.base import BATTERY_CHEMISTRIES
 from .devices.protobuf import BHyveProtobufDevice
+from .entity import BHyveEntity
 
 _LOGGER = logging.getLogger(__name__)
+
+# Every device keeps its own BLE session lock, so HA needn't serialize calls.
+PARALLEL_UPDATES = 0
 
 # Internal chemistry key -> user-facing dropdown label. Keys match
 # devices.base.BATTERY_CHEMISTRIES; labels are what the user picks.
@@ -75,50 +76,45 @@ _MINUTES_TO_LABEL: dict[int, str] = {v: k for k, v in RAIN_DELAY_PRESETS.items()
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: BHyveConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    runtime = hass.data[DOMAIN][entry.entry_id]
-    entities: list[SelectEntity] = []
-    for coord in runtime.coordinators.values():
-        # Battery chemistry applies to every BLE device (mesh + protobuf); hubs /
-        # key-less records have no battery to gauge.
-        if coord.device.connection is not None:
-            entities.append(BHyveBatteryChemistrySelect(coord))
-        # Protobuf-family (HT34A/HT25G2) rain delay.
-        if isinstance(coord.device, BHyveProtobufDevice):
-            entities.append(BHyveRainDelaySelect(coord))
-        # Mesh (HT25) rain delay, written over the d7-47 mesh messages.
-        if isinstance(coord.device, BHyveHT25Device) and coord.device.connection is not None:
-            entities.append(BHyveRainDelaySelect(coord))
-    async_add_entities(entities)
+    @callback
+    def _add(coordinators: list[BHyveDeviceCoordinator]) -> None:
+        entities: list[SelectEntity] = []
+        for coord in coordinators:
+            # Battery chemistry applies to every BLE device (mesh + protobuf);
+            # hubs / key-less records have no battery to gauge.
+            if coord.device.connection is not None:
+                entities.append(BHyveBatteryChemistrySelect(coord))
+            # Protobuf-family (HT34A/HT25G2) rain delay.
+            if isinstance(coord.device, BHyveProtobufDevice):
+                entities.append(BHyveRainDelaySelect(coord))
+            # Mesh (HT25) rain delay, written over the d7-47 mesh messages.
+            if isinstance(coord.device, BHyveHT25Device) and coord.device.connection is not None:
+                entities.append(BHyveRainDelaySelect(coord))
+        async_add_entities(entities)
+
+    entry.runtime_data.async_add_platform(_add)
 
 
-class BHyveRainDelaySelect(CoordinatorEntity[BHyveDeviceCoordinator], SelectEntity):
+class BHyveRainDelaySelect(BHyveEntity, SelectEntity):
     """Rain delay as a preset dropdown. Reflects the device's live #16.#13 state,
-    so it is not restored — the device is truth. One pick = one BLE write."""
+    so it is not restored — the device is truth. One pick = one BLE write.
 
-    _attr_has_entity_name = True
-    _attr_name = "Rain delay preset"
-    _attr_icon = "mdi:weather-rainy"
+    The options stay the literal labels rather than translated state keys: they
+    ARE the entity's state, so renaming them would break automations that call
+    select.select_option with them."""
+
+    _attr_translation_key = "rain_delay_preset"
     _attr_options = list(RAIN_DELAY_PRESETS)
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        device = coordinator.device
-        self._attr_unique_id = f"{device.unique_id}_rain_delay_preset"
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, device.cloud_id)},
-            "name": device.name,
-            "manufacturer": "Orbit Irrigation",
-            "model": device.hardware,
-            "sw_version": device.firmware,
-            "connections": {("mac", device.mac)} if device.mac else set(),
-        }
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "rain_delay_preset")
 
     @property
     def current_option(self) -> str | None:
-        state = self.coordinator.data or self.coordinator.device.state
+        state = self._state
         minutes = state.rain_delay_minutes or 0
         if not minutes:
             return _OFF
@@ -129,35 +125,25 @@ class BHyveRainDelaySelect(CoordinatorEntity[BHyveDeviceCoordinator], SelectEnti
         return _MINUTES_TO_LABEL.get(minutes)
 
     async def async_select_option(self, option: str) -> None:
-        await self.coordinator.async_apply_rain_delay(RAIN_DELAY_PRESETS[option])
+        await self._ble_action(
+            "rain delay", self.coordinator.async_apply_rain_delay(RAIN_DELAY_PRESETS[option])
+        )
 
 
-class BHyveBatteryChemistrySelect(
-    CoordinatorEntity[BHyveDeviceCoordinator], SelectEntity, RestoreEntity
-):
+class BHyveBatteryChemistrySelect(BHyveEntity, SelectEntity, RestoreEntity):
     """Which AA cell chemistry the user installed, driving the battery-percent
     fuel gauge. Pure HA-side config: no BLE traffic — it just selects the
     voltage->percent curve applied to the live battery_mv. Persisted across
-    restarts via restore-state (the device can't report its own chemistry)."""
+    restarts via restore-state (the device can't report its own chemistry).
+    Options are the stored labels, for the same reason as the rain-delay presets."""
 
-    _attr_has_entity_name = True
-    _attr_name = "Battery chemistry"
-    _attr_icon = "mdi:battery-sync"
+    _attr_translation_key = "battery_chemistry"
     _attr_entity_category = EntityCategory.CONFIG
     _attr_options = list(BATTERY_CHEMISTRY_LABELS.values())
+    _tracks_reachability = False
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        device = coordinator.device
-        self._attr_unique_id = f"{device.unique_id}_battery_chemistry"
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, device.cloud_id)},
-            "name": device.name,
-            "manufacturer": "Orbit Irrigation",
-            "model": device.hardware,
-            "sw_version": device.firmware,
-            "connections": {("mac", device.mac)} if device.mac else set(),
-        }
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "battery_chemistry")
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()

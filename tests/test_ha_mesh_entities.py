@@ -20,7 +20,7 @@ from homeassistant.exceptions import HomeAssistantError  # noqa: E402
 
 from orbit_bhyve import binary_sensor, number, select, sensor, switch  # noqa: E402
 from orbit_bhyve.const import DOMAIN  # noqa: E402
-from orbit_bhyve.coordinator import BHyveDeviceCoordinator  # noqa: E402
+from orbit_bhyve.coordinator import BHyveDeviceCoordinator, EntryRuntime  # noqa: E402
 from orbit_bhyve.devices.base import FaultStatus  # noqa: E402
 from orbit_bhyve.devices.ht25 import BHyveHT25Device  # noqa: E402
 from orbit_bhyve.devices.ht34a import BHyveHT34ADevice  # noqa: E402
@@ -56,8 +56,9 @@ def _mesh(*, connected: bool = True) -> BHyveHT25Device:
 
 def _entities(dev) -> set[str]:
     coord = SimpleNamespace(device=dev, data=None, preferred_duration_sec=None)
-    hass = SimpleNamespace(data={DOMAIN: {"e1": SimpleNamespace(coordinators={"c": coord})}})
-    entry = SimpleNamespace(entry_id="e1", options={})
+    hass = SimpleNamespace(data={})
+    runtime = EntryRuntime(coordinators={"c": coord})
+    entry = SimpleNamespace(entry_id="e1", options={}, runtime_data=runtime)
     names: set[str] = set()
     for platform in (binary_sensor, number, select, sensor, switch):
         asyncio.run(platform.async_setup_entry(
@@ -186,6 +187,8 @@ def test_button_run_time_writes_seconds():
 
 def test_button_run_time_unconfirmed_raises():
     entity, calls = _button_number(False)
-    with pytest.raises(HomeAssistantError, match="button run time write not confirmed"):
+    with pytest.raises(HomeAssistantError) as exc:
         asyncio.run(entity.async_set_native_value(5))
+    assert exc.value.translation_key == "write_not_confirmed"
+    assert exc.value.translation_placeholders["action"] == "button run time"
     assert calls == [300, "refresh"]

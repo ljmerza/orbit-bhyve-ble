@@ -1,0 +1,141 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "watering": {
+        "default": "mdi:sprinkler-variant"
+      }
+    },
+    "button": {
+      "sync": {
+        "default": "mdi:sync"
+      },
+      "check_flow": {
+        "default": "mdi:water-check"
+      },
+      "identify": {
+        "default": "mdi:led-on"
+      },
+      "recover_firmware": {
+        "default": "mdi:restore-alert"
+      },
+      "run_program": {
+        "default": "mdi:play-circle-outline"
+      },
+      "skip_zone": {
+        "default": "mdi:skip-next"
+      }
+    },
+    "number": {
+      "button_run_time": {
+        "default": "mdi:gesture-tap-button"
+      },
+      "flow_calibration": {
+        "default": "mdi:water-percent"
+      },
+      "watering_duration": {
+        "default": "mdi:timer-outline"
+      },
+      "rain_delay": {
+        "default": "mdi:weather-rainy"
+      }
+    },
+    "select": {
+      "rain_delay_preset": {
+        "default": "mdi:weather-rainy"
+      },
+      "battery_chemistry": {
+        "default": "mdi:battery-sync"
+      }
+    },
+    "sensor": {
+      "flow_rate": {
+        "default": "mdi:water"
+      },
+      "water_used": {
+        "default": "mdi:water"
+      },
+      "flow_rate_device": {
+        "default": "mdi:water"
+      },
+      "rain_delay_ends": {
+        "default": "mdi:weather-rainy"
+      },
+      "device_status": {
+        "default": "mdi:list-status"
+      },
+      "last_successful_poll": {
+        "default": "mdi:clock-check-outline"
+      },
+      "consecutive_timeouts": {
+        "default": "mdi:counter"
+      },
+      "watering_ends": {
+        "default": "mdi:sprinkler"
+      },
+      "next_run": {
+        "default": "mdi:calendar-clock"
+      },
+      "gen1_flow_rate": {
+        "default": "mdi:water-flow"
+      },
+      "gen1_water_used": {
+        "default": "mdi:water"
+      },
+      "program": {
+        "default": "mdi:calendar-text"
+      },
+      "firmware_version": {
+        "default": "mdi:chip"
+      },
+      "last_run_water_used": {
+        "default": "mdi:water-check"
+      },
+      "rain_sensor": {
+        "default": "mdi:weather-pouring"
+      }
+    },
+    "switch": {
+      "flow_measurement": {
+        "default": "mdi:water-check"
+      },
+      "automatic_watering": {
+        "default": "mdi:calendar-clock"
+      },
+      "program_enable": {
+        "default": "mdi:calendar-check"
+      }
+    }
+  },
+  "services": {
+    "start_watering": {
+      "service": "mdi:sprinkler"
+    },
+    "stop_all": {
+      "service": "mdi:stop-circle-outline"
+    },
+    "refresh_devices": {
+      "service": "mdi:cloud-refresh"
+    },
+    "recover_firmware": {
+      "service": "mdi:restore-alert"
+    },
+    "set_program": {
+      "service": "mdi:calendar-edit"
+    },
+    "delete_program": {
+      "service": "mdi:calendar-remove"
+    },
+    "get_program": {
+      "service": "mdi:calendar-search"
+    },
+    "probe_magic": {
+      "service": "mdi:bug"
+    },
+    "probe_status": {
+      "service": "mdi:bug"
+    },
+    "probe_send": {
+      "service": "mdi:bug"
+    }
+  }
+}

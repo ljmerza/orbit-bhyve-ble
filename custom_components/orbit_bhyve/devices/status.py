@@ -15,9 +15,17 @@ from __future__ import annotations
 import logging
 import struct
 from datetime import datetime, timedelta, timezone
-from typing import NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from .base import DeviceInfoReport, FaultStatus, ProgramSummary
+
+if TYPE_CHECKING:
+    from .protobuf import BHyveProtobufDevice
+
+# A decoded protobuf message: (field number, wire type, value). The value is an
+# int for varints and the raw bytes for length-delimited / fixed fields, so
+# readers check what they got.
+PbFields = list[tuple[int, int, Any]]
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -126,7 +134,7 @@ _DI_BLE_BOOTLOADER = 14    # #23.#14 bleBootloaderVersion
 _DI_BLE_APP = 15           # #23.#15 bleAppVersion
 
 
-def _crc16_ccitt(data: bytes, init: int = 0) -> int:
+def _crc16_ccitt(data: bytes | bytearray, init: int = 0) -> int:
     crc = init
     for b in data:
         crc ^= b << 8
@@ -136,7 +144,7 @@ def _crc16_ccitt(data: bytes, init: int = 0) -> int:
     return crc
 
 
-def _read_varint(data: bytes, i: int):
+def _read_varint(data: bytes | bytearray, i: int) -> tuple[int | None, int]:
     shift = 0
     result = 0
     while i < len(data):
@@ -149,9 +157,9 @@ def _read_varint(data: bytes, i: int):
     return None, i
 
 
-def pb_parse(data: bytes):
+def pb_parse(data: bytes | bytearray) -> PbFields | None:
     """Parse protobuf to a list of (field, wire, value), or None if malformed."""
-    fields = []
+    fields: PbFields = []
     i = 0
     while i < len(data):
         tag, i = _read_varint(data, i)
@@ -184,7 +192,7 @@ def pb_parse(data: bytes):
     return fields
 
 
-def decode_inner(pt: bytes):
+def decode_inner(pt: bytes | bytearray) -> bytes | None:
     """Validate the inner message CRC and return its protobuf, or None."""
     if len(pt) < 6 or pt[:4] != MSG_HEADER:
         return None
@@ -192,21 +200,21 @@ def decode_inner(pt: bytes):
     pb_end = 4 + payload_len
     if payload_len < 2 or pb_end + 2 > len(pt):
         return None
-    protobuf = pt[6:pb_end]
+    protobuf = bytes(pt[6:pb_end])
     crc_rx = struct.unpack("<H", pt[pb_end:pb_end + 2])[0]
     if crc_rx != _crc16_ccitt(pt[:pb_end], 0):
         return None
     return protobuf
 
 
-def _pb_field(fields, num):
+def _pb_field(fields: PbFields | None, num: int) -> Any:
     for field, _wire, val in fields or ():
         if field == num:
             return val
     return None
 
 
-def _pb_path(fields, *nums):
+def _pb_path(fields: PbFields | None, *nums: int) -> Any:
     """Walk nested length-delimited submessages by field number, returning the
     final field's value (or None if any hop is missing / not a submessage)."""
     cur = fields
@@ -218,7 +226,7 @@ def _pb_path(fields, *nums):
     return _pb_field(cur, nums[-1])
 
 
-def _pb_subfield(fields, outer, inner):
+def _pb_subfield(fields: PbFields | None, outer: int, inner: int) -> Any:
     return _pb_path(fields, outer, inner)
 
 
@@ -245,7 +253,7 @@ class DeviceStatus(NamedTuple):
     externally_powered: bool | None = None  # #16.#14.#4 / #46.#4; None = no battery block
 
 
-def _rain_sensor_status(sensors: bytes) -> str | None:
+def _rain_sensor_status(sensors: bytes | bytearray) -> str | None:
     """The rain-sensor status from a #16.#17 sensors block, or None if it lists no
     rain sensor. A rainSensor block with its status omitted is 0 = disabled."""
     for num, _wire, entry in pb_parse(sensors) or ():
@@ -447,11 +455,11 @@ def extract_device_info(protobuf: bytes) -> DeviceInfoReport | None:
     if f is None:
         return None
 
-    def _str(num):
+    def _str(num: int) -> str | None:
         v = _pb_field(f, num)
         return v.decode(errors="replace") if isinstance(v, (bytes, bytearray)) else None
 
-    def _int(num):
+    def _int(num: int) -> int | None:
         v = _pb_field(f, num)
         return v if isinstance(v, int) else None
 
@@ -467,7 +475,7 @@ def extract_device_info(protobuf: bytes) -> DeviceInfoReport | None:
 
 # --- watering-program decode (multi-frame reads) --------------------------
 
-def _decode_packed_varints(data: bytes) -> list[int]:
+def _decode_packed_varints(data: bytes | bytearray) -> list[int]:
     """Decode a packed-repeated-varint byte run into a list of ints."""
     out: list[int] = []
     i = 0
@@ -479,7 +487,7 @@ def _decode_packed_varints(data: bytes) -> list[int]:
     return out
 
 
-def parse_program_body(pb: bytes) -> ProgramSummary | None:
+def parse_program_body(pb: bytes | bytearray) -> ProgramSummary | None:
     """Decode a #19 WateringProgram body -> ProgramSummary (or None if malformed).
 
     Mirrors the CLI reference (`scripts/bhyve.py::parse_program_body`) byte-for-byte,
@@ -558,7 +566,9 @@ def split_inner_messages(stream: bytes) -> list[bytes]:
     return out
 
 
-def parse_sync_dump(stream: bytes):
+def parse_sync_dump(
+    stream: bytes,
+) -> tuple[dict[int, ProgramSummary], int | None, DeviceStatus | None]:
     """From a reassembled #10 sync dump (concatenated plaintext), return
     (programs {slot:ProgramSummary}, active_mask int|None, status DeviceStatus|None).
     `enabled` is filled on each program from the #20 bitmask (A=bit0)."""
@@ -585,7 +595,7 @@ def parse_sync_dump(stream: bytes):
     return programs, active_mask, status
 
 
-def apply_status_plaintext(device, pt: bytes) -> None:
+def apply_status_plaintext(device: BHyveProtobufDevice, pt: bytes) -> None:
     """Plaintext observer for protobuf-family devices: decode a CRC-valid
     status notification and update the device's live battery + watering state.
     Non-status / desynced frames fail CRC and are ignored."""

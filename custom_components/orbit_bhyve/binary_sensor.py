@@ -14,65 +14,59 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EntityCategory
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
-from .coordinator import BHyveDeviceCoordinator
-from .devices import BHyveHubDevice
+from .coordinator import BHyveConfigEntry, BHyveDeviceCoordinator
 from .devices.base import FaultStatus
 from .devices.protobuf import BHyveProtobufDevice
+from .entity import BHyveEntity
 from .firmware import recovery_supported
+
+# Read-only platform fed by the coordinator.
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: BHyveConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    runtime = hass.data[DOMAIN][entry.entry_id]
-    entities: list[BinarySensorEntity] = []
-    for coord in runtime.coordinators.values():
-        if isinstance(coord.device, BHyveHubDevice):
-            continue
-        if coord.device.connection is None:
-            continue
-        entities.append(BHyveConnectedBinarySensor(coord))
-        entities.append(BHyveWateringBinarySensor(coord))
-        if isinstance(coord.device, BHyveProtobufDevice):
-            entities.append(BHyveProblemBinarySensor(coord))
-            # The flow faults (#7.#5-#8) need the inline flow sensor, which only
-            # the Gen2 (has_flow) hardware carries — the XD never populates them.
-            # The Problem sensor above still surfaces the XD's pump/battery/
-            # voltage-boost faults.
-            if getattr(coord.device, "has_flow", False):
-                entities.append(BHyveLeakBinarySensor(coord))
-                entities.append(BHyveNoFlowBinarySensor(coord))
-        elif recovery_supported(coord.device.hardware):
-            # Mesh HT25s don't report the #16.#7 fault block; their Problem
-            # sensor covers a timer stuck in the bootloader plus the
-            # device-health fault bits.
-            entities.append(BHyveBootloaderProblemBinarySensor(coord))
-    async_add_entities(entities)
+    @callback
+    def _add(coordinators: list[BHyveDeviceCoordinator]) -> None:
+        entities: list[BinarySensorEntity] = []
+        for coord in coordinators:
+            if coord.device.connection is None:
+                continue
+            entities.append(BHyveConnectedBinarySensor(coord))
+            entities.append(BHyveWateringBinarySensor(coord))
+            if isinstance(coord.device, BHyveProtobufDevice):
+                entities.append(BHyveProblemBinarySensor(coord))
+                # The flow faults (#7.#5-#8) need the inline flow sensor, which
+                # only the Gen2 (has_flow) hardware carries — the XD never
+                # populates them. The Problem sensor above still surfaces the
+                # XD's pump/battery/voltage-boost faults.
+                if getattr(coord.device, "has_flow", False):
+                    entities.append(BHyveLeakBinarySensor(coord))
+                    entities.append(BHyveNoFlowBinarySensor(coord))
+            elif recovery_supported(coord.device.hardware):
+                # Mesh HT25s don't report the #16.#7 fault block; their Problem
+                # sensor covers a timer stuck in the bootloader plus the
+                # device-health fault bits.
+                entities.append(BHyveBootloaderProblemBinarySensor(coord))
+        async_add_entities(entities)
+
+    entry.runtime_data.async_add_platform(_add)
 
 
-class _BHyveBinarySensorBase(CoordinatorEntity[BHyveDeviceCoordinator], BinarySensorEntity):
-    _attr_has_entity_name = True
+class _BHyveBinarySensorBase(BHyveEntity, BinarySensorEntity):
+    """Binary sensor keyed by its unique_id suffix, which doubles as its
+    translation key."""
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        device = coordinator.device
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, device.cloud_id)},
-            "name": device.name,
-            "manufacturer": "Orbit Irrigation",
-            "model": device.hardware,
-            "sw_version": device.firmware,
-            "connections": {("mac", device.mac)} if device.mac else set(),
-        }
+    def __init__(self, coordinator: BHyveDeviceCoordinator, key: str) -> None:
+        super().__init__(coordinator, key)
+        self._attr_translation_key = key
 
 
 class BHyveConnectedBinarySensor(_BHyveBinarySensorBase):
@@ -83,11 +77,11 @@ class BHyveConnectedBinarySensor(_BHyveBinarySensorBase):
 
     _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
     _attr_entity_category = EntityCategory.DIAGNOSTIC
+    # Reports reachability itself, so it has to stay available to say "off".
+    _tracks_reachability = False
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.device.unique_id}_connected"
-        self._attr_name = "Connected"
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "connected")
 
     @property
     def is_on(self) -> bool:
@@ -96,12 +90,9 @@ class BHyveConnectedBinarySensor(_BHyveBinarySensorBase):
 
 class BHyveWateringBinarySensor(_BHyveBinarySensorBase):
     _attr_device_class = BinarySensorDeviceClass.RUNNING
-    _attr_icon = "mdi:sprinkler-variant"
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.device.unique_id}_watering"
-        self._attr_name = "Watering"
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "watering")
 
     @property
     def is_on(self) -> bool:
@@ -128,10 +119,8 @@ class BHyveProblemBinarySensor(_BHyveFaultSensorBase):
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.device.unique_id}_problem"
-        self._attr_name = "Problem"
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "problem")
 
     @property
     def is_on(self) -> bool | None:
@@ -167,11 +156,22 @@ class BHyveBootloaderProblemBinarySensor(_BHyveBinarySensorBase):
 
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
     _attr_entity_category = EntityCategory.DIAGNOSTIC
+    # A timer stuck in its bootloader fails every handshake, which is exactly
+    # when this sensor has to read "on" rather than unavailable.
+    _tracks_reachability = False
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.device.unique_id}_problem"
-        self._attr_name = "Problem"
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "problem")
+
+    @property
+    def available(self) -> bool:
+        # Not tied to device_available, so a stuck timer can read "on". But
+        # before anything has been heard from it there's nothing to report.
+        if not super().available:
+            return False
+        return self._in_bootloader or (
+            self.coordinator.device.state.last_successful_poll is not None
+        )
 
     @property
     def _faults(self) -> FaultStatus | None:
@@ -181,14 +181,18 @@ class BHyveBootloaderProblemBinarySensor(_BHyveBinarySensorBase):
     def is_on(self) -> bool:
         faults = self._faults
         return bool(
-            self.coordinator.device.connection.in_bootloader
-            or (faults is not None and faults.any_fault)
+            self._in_bootloader or (faults is not None and faults.any_fault)
         )
+
+    @property
+    def _in_bootloader(self) -> bool:
+        conn = self.coordinator.device.connection
+        return conn is not None and conn.in_bootloader
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         reasons: list[str] = []
-        if self.coordinator.device.connection.in_bootloader:
+        if self._in_bootloader:
             reasons.append(
                 "Stuck in bootloader after a failed firmware update - press Recover firmware"
             )
@@ -213,10 +217,8 @@ class BHyveLeakBinarySensor(_BHyveFaultSensorBase):
 
     _attr_device_class = BinarySensorDeviceClass.MOISTURE
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.device.unique_id}_leak_detected"
-        self._attr_name = "Leak detected"
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "leak_detected")
 
     @property
     def is_on(self) -> bool | None:
@@ -233,10 +235,8 @@ class BHyveNoFlowBinarySensor(_BHyveFaultSensorBase):
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
     _attr_entity_registry_enabled_default = False
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator):
-        super().__init__(coordinator)
-        self._attr_unique_id = f"{coordinator.device.unique_id}_no_flow"
-        self._attr_name = "No flow"
+    def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
+        super().__init__(coordinator, "no_flow")
 
     @property
     def is_on(self) -> bool | None:

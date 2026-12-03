@@ -24,6 +24,7 @@ import logging
 import os
 import struct
 from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING, Any
 
 from bleak import BleakClient
 from bleak.exc import BleakCharacteristicNotFoundError, BleakError
@@ -32,6 +33,9 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from .const import AES_CHAR, READ_CHAR, WRITE_CHAR
 from .firmware import is_bootloader
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -60,7 +64,7 @@ PostHandshakeHook = Callable[["BHyveBleConnection"], Awaitable[None]]
 PlaintextObserver = Callable[[bytes], None]
 
 
-def heal_proxy_address_type(hass, mac: str) -> None:
+def heal_proxy_address_type(hass: HomeAssistant, mac: str) -> None:
     """Correct a stale public address type on Bluetooth proxy records.
 
     HA keeps one device record per scanner and fixes its address type at the
@@ -114,7 +118,7 @@ class BHyveBleConnection:
 
     def __init__(
         self,
-        hass,
+        hass: HomeAssistant,
         mac: str,
         network_key: str,
         *,
@@ -291,15 +295,16 @@ class BHyveBleConnection:
         """Subscribe + AES handshake. Bounded by a timeout in _open() because
         these GATT reads/writes are what stall on a weak link. The
         post-handshake hook and open-retry are driven by _open()."""
+        assert self._client is not None  # _open() connects first
         # Subscribe BEFORE writing — device may stay silent otherwise.
         self._notif_buf.clear()
         self._last_rx_frame = None  # fresh CTR stream — don't dedup across sessions
         await self._client.start_notify(READ_CHAR, self._on_notify)
 
         # AES handshake. Phone forces init_tx[11]=0x00.
-        init_tx = bytearray(os.urandom(20))
-        init_tx[11] = 0x00
-        init_tx = bytes(init_tx)
+        init_buf = bytearray(os.urandom(20))
+        init_buf[11] = 0x00
+        init_tx = bytes(init_buf)
         await self._client.write_gatt_char(AES_CHAR, init_tx)
         rx = bytes(await self._client.read_gatt_char(AES_CHAR))
         if rx[:4] == b"\x00\x00\x00\x00" or any(rx[4:]):
@@ -313,7 +318,7 @@ class BHyveBleConnection:
         self.in_bootloader = False
         _LOGGER.debug("%s: handshake ok, iv=%s tx_ctr=0x%08x", self.mac, self._iv.hex(), self._tx_ctr)
 
-    def _on_notify(self, _sender, data) -> None:
+    def _on_notify(self, _sender: Any, data: bytearray) -> None:
         """Bleak notification callback. Buffers the raw frame for the
         command drain, then best-effort decrypts + logs the plaintext so
         we can reverse-engineer the status response (for battery, etc.).
@@ -472,6 +477,7 @@ class BHyveBleConnection:
             await self.disconnect()
 
     def _aes_keystream(self, counter: int, n_blocks: int) -> tuple[bytes, int]:
+        assert self._iv is not None  # only used on a handshaken session
         out = bytearray()
         c = counter & 0xFFFFFFFF
         encryptor = Cipher(algorithms.AES(self._key), modes.ECB()).encryptor()

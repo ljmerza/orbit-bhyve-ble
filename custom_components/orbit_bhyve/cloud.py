@@ -36,7 +36,7 @@ class CloudKeyNotFound(Exception):
 class OrbitCloudClient:
     """Minimal async wrapper around the Orbit cloud endpoints we use."""
 
-    def __init__(self, session: aiohttp.ClientSession):
+    def __init__(self, session: aiohttp.ClientSession) -> None:
         self._session = session
         self._token: str | None = None
         self._user_id: str | None = None
@@ -77,9 +77,9 @@ class OrbitCloudClient:
                 if resp.status in (400, 401, 403):
                     raise CloudAuthError(f"login rejected (HTTP {resp.status})")
                 resp.raise_for_status()
-                body = await resp.json()
-        except aiohttp.ClientError as err:
-            raise CloudConnectionError(str(err)) from err
+                body: dict[str, Any] = await resp.json()
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise CloudConnectionError(str(err) or type(err).__name__) from err
 
         self._token = body.get("orbit_api_key")
         self._user_id = body.get("user_id")
@@ -98,9 +98,10 @@ class OrbitCloudClient:
                 if resp.status == 401:
                     raise CloudAuthError("session expired")
                 resp.raise_for_status()
-                return await resp.json()
-        except aiohttp.ClientError as err:
-            raise CloudConnectionError(str(err)) from err
+                devices: list[dict[str, Any]] = await resp.json()
+                return devices
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise CloudConnectionError(str(err) or type(err).__name__) from err
 
     async def get_mesh(self, mesh_id: str) -> dict[str, Any]:
         """Try /meshes/<id> first; fall back to the other paths on 401/403/404.
@@ -127,9 +128,10 @@ class OrbitCloudClient:
                         last_status = resp.status
                         continue
                     resp.raise_for_status()
-                    return await resp.json()
-            except aiohttp.ClientError as err:
-                raise CloudConnectionError(str(err)) from err
+                    mesh: dict[str, Any] = await resp.json()
+                    return mesh
+            except (aiohttp.ClientError, TimeoutError) as err:
+                raise CloudConnectionError(str(err) or type(err).__name__) from err
         raise CloudKeyNotFound(
             f"none of {[p.format(mesh_id=mesh_id) for p in CLOUD_KEY_PATHS]} "
             f"returned 200 (last status: {last_status})"
@@ -148,8 +150,8 @@ class OrbitCloudClient:
                     raise CloudAuthError("session expired")
                 resp.raise_for_status()
                 return await resp.json()
-        except aiohttp.ClientError as err:
-            raise CloudConnectionError(str(err)) from err
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise CloudConnectionError(str(err) or type(err).__name__) from err
 
     async def download(self, url: str) -> bytes:
         """Fetch a signed URL. It carries its own auth, so don't send the Orbit key."""
@@ -161,8 +163,8 @@ class OrbitCloudClient:
             ) as resp:
                 resp.raise_for_status()
                 return await resp.read()
-        except aiohttp.ClientError as err:
-            raise CloudConnectionError(str(err)) from err
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise CloudConnectionError(str(err) or type(err).__name__) from err
 
     async def discover(self, email: str, password: str) -> list[dict[str, Any]]:
         """One-shot: login, list devices, fetch keys, return joined records.

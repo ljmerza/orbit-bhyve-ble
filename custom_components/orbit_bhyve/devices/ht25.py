@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 import struct
 import time
@@ -30,8 +31,8 @@ from .mesh import (
     parse_last_water_cycle,
     run_mode_body,
 )
-from ..connection import BHyveBleConnection
-from .base import BHyveBleDeviceBase, ha_local_now
+from ..connection import BHyveBleConnection, BleHandshakeError, BleNotConnectable
+from .base import BHyveBleDeviceBase, DeviceState, ha_local_now
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -102,41 +103,62 @@ def clock_payload(now: datetime) -> bytes:
     return struct.pack("<Ih", int(now.timestamp()), offset_mins)
 
 
+_MAC_RE = re.compile(r"[0-9A-F]{2}(?::[0-9A-F]{2}){5}")
+
+
+def _parse_hub_mesh_pair(chunk: str) -> tuple[str, int]:
+    """Parse one `MAC=id` pair. Raises ValueError saying what's wrong."""
+    mac, sep, value = chunk.partition("=")
+    if not sep:
+        raise ValueError(f"missing '=' in {chunk!r}")
+    mac = mac.strip().upper()
+    if not _MAC_RE.fullmatch(mac):
+        raise ValueError(f"{mac!r} is not a MAC address in {chunk!r}")
+    try:
+        hub_id = int(value.strip(), 0)
+    except ValueError:
+        raise ValueError(f"{value.strip()!r} is not a number in {chunk!r}") from None
+    if not 0 <= hub_id <= 0xFFFF:
+        raise ValueError(f"{hub_id} out of range (0..65535) in {chunk!r}")
+    return mac, hub_id
+
+
+def _hub_mesh_chunks(raw: str) -> list[str]:
+    return [c.strip() for c in (raw or "").split(",") if c.strip()]
+
+
 def parse_hub_mesh_overrides(raw: str) -> dict[str, int]:
     """Parse the `hub_mesh_overrides` option into {MAC: hub_mesh_id}.
 
     Format is comma-separated `MAC=id` pairs, id decimal or 0x-hex:
         "AA:BB:CC:DD:EE:FF=0xEB42, 11:22:33:44:55:66=9021"
 
-    MACs are upper-cased so lookup matches BHyveBleDeviceBase.mac. Malformed
-    pairs are skipped with a warning rather than failing the whole entry — one
-    typo shouldn't take the integration down at setup. Kept HA-free so it is
-    unit-testable standalone (same rationale as accumulate_gallons)."""
+    MACs are upper-cased so lookup matches BHyveBleDeviceBase.mac. The options
+    flow rejects malformed pairs (invalid_hub_mesh_overrides), but one stored
+    before that check is skipped with a warning rather than failing the whole
+    entry, since one typo shouldn't take the integration down at setup. Kept
+    HA-free so it is unit-testable standalone (same rationale as
+    accumulate_gallons)."""
     out: dict[str, int] = {}
-    for chunk in (raw or "").split(","):
-        chunk = chunk.strip()
-        if not chunk:
-            continue
-        mac, sep, value = chunk.partition("=")
-        if not sep:
-            _LOGGER.warning("hub_mesh_overrides: missing '=' in %r, skipped", chunk)
-            continue
+    for chunk in _hub_mesh_chunks(raw):
         try:
-            hub_id = int(value.strip(), 0)
-        except ValueError:
-            _LOGGER.warning(
-                "hub_mesh_overrides: %r is not a number in %r, skipped",
-                value.strip(), chunk,
-            )
+            mac, hub_id = _parse_hub_mesh_pair(chunk)
+        except ValueError as err:
+            _LOGGER.warning("hub_mesh_overrides: %s, skipped", err)
             continue
-        if not 0 <= hub_id <= 0xFFFF:
-            _LOGGER.warning(
-                "hub_mesh_overrides: %d out of range (0..65535) in %r, skipped",
-                hub_id, chunk,
-            )
-            continue
-        out[mac.strip().upper()] = hub_id
+        out[mac] = hub_id
     return out
+
+
+def invalid_hub_mesh_overrides(raw: str) -> list[str]:
+    """Return the pairs in a `hub_mesh_overrides` value that won't parse."""
+    bad: list[str] = []
+    for chunk in _hub_mesh_chunks(raw):
+        try:
+            _parse_hub_mesh_pair(chunk)
+        except ValueError:
+            bad.append(chunk)
+    return bad
 
 
 class BHyveHT25Device(BHyveBleDeviceBase):
@@ -170,6 +192,11 @@ class BHyveHT25Device(BHyveBleDeviceBase):
     _mode_written_at: float | None = None
     # (seq, msg_id) of every write-ack seen; immutable so instances never share it.
     _write_acks: frozenset[tuple[int, int]] = frozenset()
+    # The last Gen1 flow sample (device-elapsed secs, cumulative ticks) and the
+    # renewal task. Declared only: they're read with getattr defaults.
+    _gen1_last_elapsed: int | None
+    _gen1_last_cum: int | None
+    _flow_sub_task: asyncio.Task[None] | None
 
     @property
     def mesh_address(self) -> bytes:
@@ -380,6 +407,7 @@ class BHyveHT25Device(BHyveBleDeviceBase):
         Tolerates the ESPHome-proxy write-response timeout: the device still
         receives the frame and acks via notification (handled in
         _observe_plaintext), so a write timeout must not fail the service call."""
+        assert self.connection is not None  # callers return early without one
         try:
             notifs = await self.connection.send_actuation(plaintext, drain_ms=1500)
         except TimeoutError:
@@ -392,30 +420,44 @@ class BHyveHT25Device(BHyveBleDeviceBase):
         _LOGGER.debug("%s: %s got %d notifications", self.mac, label, len(notifs))
         return notifs
 
-    async def refresh_state(self):
-        """Poll. Default (option off): passive — return the last-known state
-        without opening BLE. Connectivity is event-driven (stamped by
-        _mark_reached on each actual connect: Sync / start / stop), so the
-        passive poll deliberately does NOT touch state.is_connected — reading
-        the torn-down live socket would pin the Connected sensor off.
-        is_watering is driven by the device's START/STOP ack
-        (_observe_plaintext) and the coordinator's wall-clock auto-close.
+    async def refresh_state(self) -> DeviceState:
+        """Poll. Passive by default: return the last-known state without
+        opening BLE. Connectivity is event-driven (stamped by _mark_reached on
+        each actual connect: Sync / start / stop), so the passive poll
+        deliberately does NOT touch state.is_connected — reading the torn-down
+        live socket would pin the Connected sensor off. is_watering is driven
+        by the device's START/STOP ack (_observe_plaintext) and the
+        coordinator's wall-clock auto-close.
 
-        With the "Mesh live status poll" option on (active_status_poll), an
-        IDLE poll instead forces a connect: the init's STATUS (seq 0x02) and
-        INFO (seq 0x03) replies refresh watering state, countdown and battery
-        via _observe_plaintext — so app/hub/schedule runs surface within one
-        idle tick. Never while watering: at the watering cadence a connect per
-        tick would hammer the AA cells and race actuations, and the STATUS
-        countdown + wall clock already track an active run."""
-        if self.active_status_poll and not self.state.is_watering:
-            recent = self.state.last_successful_poll
-            # Skip if something else (Sync button, an actuation) reached the
-            # device moments ago — no point paying for a second connect.
-            if recent is None or (
-                datetime.now(timezone.utc) - recent
-            ).total_seconds() > 10:
+        An IDLE poll connects instead when:
+          * the timer hasn't been reached since setup. That one connect reads
+            its current watering state and battery, and until it succeeds the
+            entities stay unavailable rather than showing a made-up idle state;
+          * the last reach failed, so a timer that went unavailable comes back
+            on its own once it answers again;
+          * the "Mesh live status poll" option (active_status_poll) is on.
+        The connect's init STATUS (seq 0x02) and INFO (seq 0x03) replies
+        refresh watering state, countdown and battery via _observe_plaintext.
+        Never while watering: at the watering cadence a connect per tick would
+        hammer the AA cells and race actuations, and the STATUS countdown +
+        wall clock already track an active run."""
+        if self.state.is_watering:
+            return self.state
+        recent = self.state.last_successful_poll
+        if recent is not None and not (
+            self.state.consecutive_timeouts or self.active_status_poll
+        ):
+            return self.state
+        # Skip if something else (Sync button, an actuation) reached the
+        # device moments ago — no point paying for a second connect.
+        if recent is None or (datetime.now(timezone.utc) - recent).total_seconds() > 10:
+            try:
                 await self._connect_refresh()
+            except (BleNotConnectable, BleHandshakeError) as err:
+                # Out of range or stuck in its bootloader. Count it like any
+                # other failed reach; the coordinator logs the way down once.
+                _LOGGER.debug("%s: status refresh connect failed: %s", self.mac, err)
+                self._mark_unreachable()
         return self.state
 
     async def _connect_refresh(self) -> None:
@@ -431,7 +473,7 @@ class BHyveHT25Device(BHyveBleDeviceBase):
                 await self.connection.disconnect()
                 await self.connection.ensure_connected()
             except (BleakError, asyncio.TimeoutError, OSError) as err:
-                _LOGGER.warning("%s: status refresh connect failed: %s", self.mac, err)
+                _LOGGER.debug("%s: status refresh connect failed: %s", self.mac, err)
                 self._mark_unreachable()
             else:
                 self._mark_reached()  # connect + init succeeded → device reached
@@ -523,9 +565,9 @@ class BHyveHT25Device(BHyveBleDeviceBase):
 
         prev_elapsed = getattr(self, "_gen1_last_elapsed", None)
         prev_cum = getattr(self, "_gen1_last_cum", None)
-        dt = None if prev_elapsed is None else elapsed - prev_elapsed
+        dt = None if prev_elapsed is None or prev_cum is None else elapsed - prev_elapsed
 
-        if dt is not None and dt > 0 and cum < prev_cum:
+        if dt is not None and dt > 0 and prev_cum is not None and cum < prev_cum:
             # A u24 counter can't wrap inside any program this hardware runs
             # (16.7M ticks is ~150,000 L at 112 counts/L), so a decrease while
             # the device clock advances is a corrupt or desynced frame. Anchor
@@ -538,7 +580,7 @@ class BHyveHT25Device(BHyveBleDeviceBase):
 
         # dt <= 0 is the first sample of a new run (elapsed counts from START
         # and survives a re-subscribe), so it only anchors.
-        if dt is not None and dt > 0:
+        if dt is not None and dt > 0 and prev_cum is not None:
             # inc == 0 is a legitimate reading (valve open, meter static) and
             # must produce a rate of 0.0, not a held stale value.
             inc = cum - prev_cum
@@ -559,6 +601,7 @@ class BHyveHT25Device(BHyveBleDeviceBase):
         fires nor pays a second connect and 7-step init. A failure here costs
         this run's flow data, never the run itself.
         """
+        assert self.connection is not None  # only called from start_watering
         self.reset_gen1_flow()
         self.connection.hold_open(duration_sec + GEN1_HOLD_GRACE_SEC)
         try:
@@ -853,6 +896,7 @@ class BHyveHT25Device(BHyveBleDeviceBase):
             frames.append(self._build(TYPE_LAST_RUN_READ, SEQ_FLOW_END, b"\x00"))
         if self.manual_preset_sec is None:
             frames.append(self._build(TYPE_MANUAL_PRESET_READ, SEQ_MANUAL_PRESET, b"\x00"))
+        assert self.connection is not None  # callers hold an open session
         for frame in frames:
             try:
                 await self.connection.send(frame, drain_ms=800)

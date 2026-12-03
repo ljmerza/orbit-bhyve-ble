@@ -14,70 +14,68 @@ from homeassistant.components.valve import (
     ValveEntity,
     ValveEntityFeature,
 )
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import CONF_DEFAULT_DURATION, DEFAULT_DURATION, DOMAIN
-from .coordinator import BHyveDeviceCoordinator
-from .devices import BHyveHubDevice
+from .coordinator import BHyveConfigEntry, BHyveDeviceCoordinator
+from .entity import BHyveEntity
 
 _LOGGER = logging.getLogger(__name__)
+
+# Every device keeps its own BLE session lock, so HA needn't serialize calls.
+PARALLEL_UPDATES = 0
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: BHyveConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    runtime = hass.data[DOMAIN][entry.entry_id]
-    default_duration = entry.options.get(CONF_DEFAULT_DURATION, DEFAULT_DURATION)
-    entities: list[BHyveZoneValve] = []
-    for coord in runtime.coordinators.values():
-        # Hubs are filtered upstream in cloud.discover(); guard is defensive.
-        if isinstance(coord.device, BHyveHubDevice):
-            continue
-        for station in range(1, max(coord.device.stations, 1) + 1):
-            entities.append(BHyveZoneValve(coord, station, default_duration))
-    async_add_entities(entities)
+    @callback
+    def _add(coordinators: list[BHyveDeviceCoordinator]) -> None:
+        # Read per add, so a timer added after the option changed gets the new
+        # value without a reload.
+        default_duration = entry.options.get(CONF_DEFAULT_DURATION, DEFAULT_DURATION)
+        entities: list[BHyveZoneValve] = []
+        for coord in coordinators:
+            for station in range(1, max(coord.device.stations, 1) + 1):
+                entities.append(BHyveZoneValve(coord, station, default_duration))
+        async_add_entities(entities)
+
+    entry.runtime_data.async_add_platform(_add)
 
 
-class BHyveZoneValve(CoordinatorEntity[BHyveDeviceCoordinator], ValveEntity):
-    _attr_has_entity_name = True
+class BHyveZoneValve(BHyveEntity, ValveEntity):
     _attr_device_class = ValveDeviceClass.WATER
     _attr_supported_features = (
         ValveEntityFeature.OPEN | ValveEntityFeature.CLOSE
     )
     _attr_reports_position = False
 
-    def __init__(self, coordinator: BHyveDeviceCoordinator, station: int, default_duration: int):
-        super().__init__(coordinator)
+    def __init__(
+        self, coordinator: BHyveDeviceCoordinator, station: int, default_duration: int
+    ) -> None:
+        device = coordinator.device
+        multi = device.stations > 1
+        super().__init__(coordinator, f"zone_{station}" if multi else "zone")
         self._station = station
         self._default_duration = default_duration
-        device = coordinator.device
-
-        suffix = f"_zone_{station}" if device.stations > 1 else ""
-        self._attr_unique_id = f"{device.unique_id}{suffix or '_zone'}"
-        self._attr_name = f"Zone {station}" if device.stations > 1 else "Zone"
-        self._attr_device_info = {
-            "identifiers": {(DOMAIN, device.cloud_id)},
-            "name": device.name,
-            "manufacturer": "Orbit Irrigation",
-            "model": device.hardware,
-            "sw_version": device.firmware,
-            "connections": {("mac", device.mac)} if device.mac else set(),
-        }
+        if multi:
+            self._attr_translation_key = "zone_station"
+            self._attr_translation_placeholders = {"station": str(station)}
+        else:
+            self._attr_translation_key = "zone"
 
     @property
     def is_closed(self) -> bool:
-        state = self.coordinator.data or self.coordinator.device.state
+        state = self._state
         return not bool(state.is_watering and (state.active_zone in (None, self._station)))
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        state = self.coordinator.data or self.coordinator.device.state
+        state = self._state
         return {
             "station": self._station,
             "seconds_remaining": state.seconds_remaining,
@@ -98,20 +96,34 @@ class BHyveZoneValve(CoordinatorEntity[BHyveDeviceCoordinator], ValveEntity):
             or self._default_duration
         )
         device = self.coordinator.device
-        if not await device.start_watering(self._station, duration):
+        if not await self._ble_action(
+            "start", device.start_watering(self._station, duration)
+        ):
             # Surface the failure to the caller (service / automation) instead of
             # silently leaving the entity in its old state.
             raise HomeAssistantError(
-                f"{device.name} ({device.mac} {getattr(device, 'log_label', '')}): "
-                "START not confirmed by the device"
+                translation_domain=DOMAIN,
+                translation_key="start_not_confirmed",
+                translation_placeholders={
+                    "name": device.name,
+                    "mac": device.mac,
+                    "model": str(getattr(device, "log_label", "")),
+                },
             )
         await self.coordinator.async_request_refresh()
 
     async def async_close_valve(self, **kwargs: Any) -> None:
         device = self.coordinator.device
-        if not await device.stop_watering(self._station):
-            reason = getattr(device, "last_stop_error", None) or "STOP not confirmed by the device"
+        if not await self._ble_action("stop", device.stop_watering(self._station)):
+            reason = getattr(device, "last_stop_error", None)
             raise HomeAssistantError(
-                f"{device.name} ({device.mac} {getattr(device, 'log_label', '')}): {reason}"
+                translation_domain=DOMAIN,
+                translation_key="stop_not_confirmed",
+                translation_placeholders={
+                    "name": device.name,
+                    "mac": device.mac,
+                    "model": str(getattr(device, "log_label", "")),
+                    "reason": reason or "STOP not confirmed by the device",
+                },
             )
         await self.coordinator.async_request_refresh()

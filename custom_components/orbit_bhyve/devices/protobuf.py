@@ -21,7 +21,9 @@ import functools
 import logging
 import struct
 import time
+from collections.abc import Callable, Coroutine
 from datetime import datetime, timedelta, timezone
+from typing import Any, Concatenate, ParamSpec, TypeVar
 
 from bleak.exc import BleakError
 
@@ -29,7 +31,9 @@ from .base import (
     SLOT_LETTERS,
     BHyveBleDeviceBase,
     DeviceInfoReport,
+    DeviceState,
     ProgramSpec,
+    ProgramSummary,
     ha_local_now,
 )
 from .status import (
@@ -45,7 +49,13 @@ from .status import (
 _LOGGER = logging.getLogger(__name__)
 
 
-def _ble_write_guard(method):
+_P = ParamSpec("_P")
+_D = TypeVar("_D", bound="BHyveProtobufDevice")
+
+
+def _ble_write_guard(
+    method: Callable[Concatenate[_D, _P], Coroutine[Any, Any, bool]],
+) -> Callable[Concatenate[_D, _P], Coroutine[Any, Any, bool]]:
     """Make a bool-returning BLE write method fail gracefully on a marginal link.
 
     A CTR-desync self-heal tears the session down mid-sequence (its disconnect is
@@ -58,7 +68,7 @@ def _ble_write_guard(method):
     The method's own try/finally has already run its disconnect by the time we
     catch here."""
     @functools.wraps(method)
-    async def _wrapped(self, *args, **kwargs):
+    async def _wrapped(self: _D, /, *args: _P.args, **kwargs: _P.kwargs) -> bool:
         try:
             return await method(self, *args, **kwargs)
         except (BleakError, asyncio.TimeoutError) as err:
@@ -332,7 +342,7 @@ class BHyveProtobufDevice(BHyveBleDeviceBase):
     # with object.__new__ work). The token invalidates a fire that raced a
     # cancel: stop / new start / unload bump it.
     _host_stop_handle: asyncio.TimerHandle | None = None
-    _host_stop_task: asyncio.Task | None = None
+    _host_stop_task: asyncio.Task[None] | None = None
     _host_stop_token: int = 0
     _duration_warned: bool = False
     # time.monotonic() at which the next idle poll should read #22 device info
@@ -514,7 +524,7 @@ class BHyveProtobufDevice(BHyveBleDeviceBase):
                 except (BleakError, Exception) as err:  # noqa: BLE001
                     _LOGGER.debug("%s: flow unsubscribe ignored loss: %s", self.mac, err)
 
-    async def refresh_state(self):
+    async def refresh_state(self) -> DeviceState:
         """Coordinator poll: actually read the device over BLE (#15{}) so HA
         tracks state the device changed on its own — a scheduled PROGRAM run,
         an app/button run, an on-device auto-close, or a rain delay expiring —
@@ -583,6 +593,7 @@ class BHyveProtobufDevice(BHyveBleDeviceBase):
         """#22 getDeviceInfo -> #23 DeviceInfo, reassembled across the reply
         burst (the version strings can outrun one frame). Stores it on
         state.device_info. Caller holds _api_lock."""
+        assert self.connection is not None
         stream = await self.connection.send_stream(
             _build_message(_GET_DEVICE_INFO_PB), drain_ms=2000
         )
@@ -695,6 +706,7 @@ class BHyveProtobufDevice(BHyveBleDeviceBase):
         """A stop that went through offMode leaves the controller off; put it
         back in autoMode so stored programs stay armed."""
         try:
+            assert self.connection is not None
             await self.connection.send(_build_message(_build_set_timer_mode_pb(1)), drain_ms=1500)
             _LOGGER.debug("%s: %s autoMode restored after stop", self.mac, self.log_label)
         except Exception as err:  # noqa: BLE001 — the stop itself succeeded
@@ -872,6 +884,7 @@ class BHyveProtobufDevice(BHyveBleDeviceBase):
 
     async def _clear_rain_delay_unlocked(self) -> bool:
         try:
+            assert self.connection is not None
             plaintext = _build_message(_build_rain_delay_pb(0, None))
             notifs = await self.connection.send(plaintext, drain_ms=2000)
             self._stamp_command("rain_delay clear", len(notifs))
@@ -897,7 +910,7 @@ class BHyveProtobufDevice(BHyveBleDeviceBase):
     # read all run on one connection with correct counter accounting; the wrapper
     # holds _api_lock and disconnects in finally (ephemeral-session model).
 
-    async def _read_programs(self) -> tuple[dict, int | None]:
+    async def _read_programs(self) -> tuple[dict[int, ProgramSummary], int | None]:
         """Read every program slot in one shot via #10 syncRequest, reassembled
         across the multi-frame RX burst, and update self.state.programs. Returns
         (programs {slot:ProgramSummary}, active_mask). The #16 status in the dump
@@ -915,6 +928,7 @@ class BHyveProtobufDevice(BHyveBleDeviceBase):
         release and can wedge the link into a desync cascade (hardware-observed);
         the next scheduled poll retries cleanly instead, and get_programs / the
         sensors read through the retained last-known state.programs meanwhile."""
+        assert self.connection is not None
         stream = await self.connection.send_stream(
             _build_message(_build_sync_request_pb()), drain_ms=6000
         )
@@ -939,7 +953,7 @@ class BHyveProtobufDevice(BHyveBleDeviceBase):
             self.state.programs = {}
         return programs, mask
 
-    async def get_programs(self) -> dict:
+    async def get_programs(self) -> dict[int, ProgramSummary]:
         """Public read: connect, dump all slots, disconnect. Returns
         {slot(1-6): ProgramSummary} — the freshly-read schedules, or the last-known
         state.programs if this read came back partial, so a marginal-link miss never

@@ -20,3 +20,49 @@ if "orbit_bhyve" not in sys.modules:
     pkg = types.ModuleType("orbit_bhyve")
     pkg.__path__ = [str(_CC / "orbit_bhyve")]
     sys.modules["orbit_bhyve"] = pkg
+
+
+# ─── Home Assistant fixtures (HA-driven tests only) ──────────────────────────
+# Defined only when pytest-homeassistant-custom-component is installed, so the
+# HA-less job keeps collecting nothing but the shim above. HA-driven modules
+# import the integration as custom_components.orbit_bhyve (pytest.ini puts the
+# repo root on sys.path), the way Home Assistant loads it.
+try:
+    import pytest_homeassistant_custom_component  # noqa: F401
+except ImportError:  # pragma: no cover - HA-less job
+    pass
+else:
+    from collections.abc import Generator
+    from unittest.mock import patch
+
+    import pytest
+
+    @pytest.fixture
+    def ha_ready(
+        enable_custom_integrations: None, enable_bluetooth: None
+    ) -> Generator[None]:
+        """Custom integrations on, bluetooth set up with one connectable
+        scanner, and no real BLE: polls return the device's current state. The
+        first poll counts as the first reach, so entities come up available
+        the way they do once a real timer answers."""
+
+        async def _no_ble_poll(self):  # type: ignore[no-untyped-def]
+            if self.state.last_successful_poll is None:
+                self._mark_reached()
+            return self.state
+
+        with (
+            patch(
+                "homeassistant.components.bluetooth.async_scanner_count",
+                return_value=1,
+            ),
+            patch(
+                "custom_components.orbit_bhyve.devices.ht25.BHyveHT25Device.refresh_state",
+                _no_ble_poll,
+            ),
+            patch(
+                "custom_components.orbit_bhyve.devices.protobuf.BHyveProtobufDevice.refresh_state",
+                _no_ble_poll,
+            ),
+        ):
+            yield

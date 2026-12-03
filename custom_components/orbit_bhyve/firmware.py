@@ -29,6 +29,7 @@ import logging
 import struct
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from bleak import BleakClient
 from bleak.exc import BleakError
@@ -163,7 +164,7 @@ def identify_image(image: bytes) -> int | None:
     return None
 
 
-def find_download_urls(meta) -> list[str]:
+def find_download_urls(meta: Any) -> list[str]:
     """Every http(s) string in the firmware-metadata response.
 
     The endpoint's schema isn't documented; #61 only says it carries metadata
@@ -221,7 +222,7 @@ class BootloaderSession:
     async def start_notify(self) -> None:
         await self._client.start_notify(READ_CHAR, self._on_notify)
 
-    def _on_notify(self, _sender, data: bytearray) -> None:
+    def _on_notify(self, _sender: Any, data: bytearray) -> None:
         try:
             self._latest = parse_progress(bytes(data))
         except BootloaderError as err:

@@ -29,6 +29,24 @@ jobs:
         with:
           category: integration
 
+  mypy:
+    name: Type check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      # Quality scale strict-typing, with the settings in mypy.ini. Pinned to a
+      # recent Home Assistant rather than the 2025.1.4 the HA test job uses:
+      # services.py and config_flow.py type their schemas as probatio, which
+      # older releases don't ship.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install
+        run: pip install homeassistant==2026.10.4 mypy==2.4.1
+      - name: mypy --strict
+        run: mypy
+
   tests:
     name: Tests
     runs-on: ubuntu-latest
@@ -57,6 +75,19 @@ jobs:
         with:
           python-version: "3.13"
           requirements-file: tests/requirements-test.txt
-          extra-packages: pytest-homeassistant-custom-component==0.13.205
+          # The HA-driven tests (tests/test_ha_*.py) set up the real bluetooth
+          # component, so its and usb's requirements come too, pinned to what
+          # that homeassistant release (2025.1.4) declares.
+          extra-packages: >-
+            pytest-homeassistant-custom-component==0.13.205
+            bleak==0.22.3
+            bleak-retry-connector==3.6.0
+            bluetooth-adapters==0.20.2
+            bluetooth-auto-recovery==1.4.2
+            bluetooth-data-tools==1.20.0
+            dbus-fast==2.24.3
+            habluetooth==3.7.0
+            pyudev==0.24.1
+            pyserial==3.5
           # homeassistant pins aiohasupervisor==0.2.2b5, which uv rejects by default.
           prerelease: allow

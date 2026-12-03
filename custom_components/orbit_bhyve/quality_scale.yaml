@@ -1,0 +1,123 @@
+rules:
+  # Bronze
+  action-setup: done
+  appropriate-polling: done
+  brands: done
+  common-modules: done
+  config-flow: done
+  config-flow-test-coverage: done
+  dependency-transparency: done
+  docs-actions: done
+  docs-conditions:
+    status: exempt
+    comment: |
+      The integration doesn't provide any device conditions.
+  docs-high-level-description: done
+  docs-installation-instructions: done
+  docs-removal-instructions: done
+  docs-triggers:
+    status: exempt
+    comment: |
+      The integration doesn't provide any device triggers.
+  entity-event-setup: done
+  entity-unique-id: done
+  has-entity-name: done
+  runtime-data: done
+  test-before-configure: done
+  test-before-setup:
+    status: done
+    comment: |
+      Timers deep-sleep between polls, so setup continues without waiting on
+      one, like the rule's "continue setup" option. Their state entities are
+      unavailable until each timer has been reached once since setup (a
+      restored or default state doesn't count), and that first reach reads the
+      current state: HT25 mesh timers connect once for it even with their
+      polls passive, and an advertisement retries a failed first poll. Setup
+      raises ConfigEntryError for an account with no devices and
+      ConfigEntryNotReady until a connectable Bluetooth adapter or proxy
+      exists.
+  unique-config-entry: done
+
+  # Silver
+  action-exceptions: done
+  config-entry-unloading: done
+  docs-configuration-parameters: done
+  docs-installation-parameters: done
+  entity-unavailable:
+    status: done
+    comment: |
+      Every entity showing device data (battery and firmware included) goes
+      unavailable when 3 reaches in a row fail, or when Home Assistant's
+      Bluetooth stack stops hearing the timer advertise
+      (bluetooth.async_track_unavailable, as core's passive Bluetooth
+      coordinators do), and is available again on the next contact. A
+      deep-sleeping timer keeps advertising, so this doesn't flap. HT25 mesh
+      timers retry a connect on each idle poll after a failed reach. HA-side
+      settings, the Sync button and the reachability diagnostics stay
+      available, because they're how a user finds out why. The HT25 Problem
+      sensor stays available once the timer has been heard from, so it can
+      report a timer stuck in its bootloader.
+  integration-owner: done
+  log-when-unavailable: done
+  parallel-updates: done
+  reauthentication-flow: done
+  test-coverage: done
+
+  # Gold
+  devices: done
+  diagnostics: done
+  discovery:
+    status: done
+    comment: |
+      Bluetooth discovery on the B-Hyve service UUID. A discovered timer is
+      added to the account entry that owns it.
+  discovery-update-info:
+    status: exempt
+    comment: |
+      BLE devices are addressed by MAC and resolved through Home Assistant's
+      Bluetooth stack on every connect. There's no IP or host to update.
+  docs-data-update: done
+  docs-examples: done
+  docs-known-limitations: done
+  docs-supported-devices: done
+  docs-supported-functions: done
+  docs-troubleshooting: done
+  docs-use-cases: done
+  dynamic-devices:
+    status: done
+    comment: |
+      A timer added to the B-Hyve account is added to the running entry, with
+      no confirm step and no reload, as soon as Home Assistant hears it
+      advertise: Bluetooth discovery looks the address up on the saved
+      accounts (one shared cloud call per account) and adds it if it's there.
+      Timers the user removed stay removed (an entry from before removals
+      were recorded asks with the confirm card instead). Reconfigure and
+      refresh_devices still cover a timer that's out of range.
+  entity-category: done
+  entity-device-class: done
+  entity-disabled-by-default: done
+  entity-translations: done
+  exception-translations: done
+  icon-translations: done
+  reconfiguration-flow: done
+  repair-issues: done
+  stale-devices:
+    status: done
+    comment: |
+      A timer the cloud stops returning isn't removed automatically. Cloud
+      discovery can come back partial (it skips devices without a mesh_id), so
+      a missing device isn't proof it's gone. Removal is the user's call
+      through the device page's delete (async_remove_config_entry_device) or
+      by unchecking it in Reconfigure, and both drop the registry device.
+
+  # Platinum
+  async-dependency: done
+  inject-websession:
+    status: done
+    comment: |
+      The cloud client takes Home Assistant's shared aiohttp session. The
+      BLE side has no HTTP session to inject.
+  strict-typing:
+    status: done
+    comment: |
+      mypy --strict (mypy.ini) runs in CI against homeassistant 2026.10.4.
