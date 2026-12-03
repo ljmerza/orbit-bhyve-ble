@@ -95,7 +95,7 @@
           "hub_mesh_overrides": "Hub mesh ID overrides — optional, only if the cloud doesn't report your hub's mesh ID. Comma-separated MAC=id pairs, decimal or 0x-hex (e.g. \"AA:BB:CC:DD:EE:FF=0xEB42\"). Leave blank unless watering commands are being dropped."
         },
         "data_description": {
-          "default_duration_sec": "Used when a valve is opened without a duration and the device's Watering duration number isn't set.",
+          "default_duration_sec": "Where each new timer's Watering duration number starts. Timers already set up keep their own; change it on the device page.",
           "idle_disconnect_sec": "How long a BLE session stays open after the last command, so the proxy slot is freed.",
           "poll_idle_sec": "How often each timer is polled while nothing is watering. Each poll is a BLE connect on battery-powered timers.",
           "poll_watering_sec": "How often each timer is polled while a zone is running.",
@@ -138,7 +138,7 @@
       "fields": {
         "duration": {
           "name": "Duration",
-          "description": "How long to water, in seconds."
+          "description": "How long to water, in seconds. Leave it out to use the timer's Watering duration."
         }
       }
     },

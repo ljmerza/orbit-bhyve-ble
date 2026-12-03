@@ -79,6 +79,22 @@ async def test_start_watering(hass: HomeAssistant, entry: Any) -> None:
     assert exc.value.translation_key == "not_a_valve"
 
 
+async def test_start_watering_without_duration_uses_the_number(
+    hass: HomeAssistant, entry: Any
+) -> None:
+    # Each timer's Watering duration number starts at the option's 600 s.
+    with patch(f"{PB}.start_watering", AsyncMock(return_value=True)) as start:
+        await call(hass, "start_watering", {"entity_id": "valve.valve_g2_zone"})
+    start.assert_awaited_once_with(1, 600)
+    await hass.services.async_call(
+        "number", "set_value",
+        {"entity_id": "number.valve_g2_watering_duration", "value": 25}, blocking=True,
+    )
+    with patch(f"{PB}.start_watering", AsyncMock(return_value=True)) as start:
+        await call(hass, "start_watering", {"entity_id": "valve.valve_g2_zone"})
+    start.assert_awaited_once_with(1, 1500)
+
+
 async def test_stop_all_tries_every_device(hass: HomeAssistant, entry: Any) -> None:
     with (
         patch(f"{PB}.stop_watering", AsyncMock(side_effect=[True, BleakError("gone")])) as pb,

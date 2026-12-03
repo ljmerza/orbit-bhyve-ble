@@ -8,10 +8,9 @@ start_watering:
   fields:
     duration:
       name: Duration
-      description: How long to water, in seconds.
+      description: How long to water, in seconds. Leave it out to use the timer's Watering duration.
       required: false
       example: 300
-      default: 600
       selector:
         number:
           min: 1

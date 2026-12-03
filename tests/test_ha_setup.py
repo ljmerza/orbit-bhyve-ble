@@ -20,6 +20,7 @@ from homeassistant.setup import async_setup_component  # noqa: E402
 from pytest_homeassistant_custom_component.common import MockConfigEntry  # noqa: E402
 
 from custom_components.orbit_bhyve.const import (  # noqa: E402
+    CONF_DEFAULT_DURATION,
     CONF_DEVICES,
     CONF_KNOWN_CLOUD_IDS,
     CONF_POLL_IDLE,
@@ -182,6 +183,23 @@ async def test_options_applied_in_place(hass: HomeAssistant) -> None:
     assert entry.runtime_data.coordinators["g2"] is coord
     assert coord.poll_idle == 1234
     assert coord.update_interval.total_seconds() == 1234
+
+
+async def test_default_duration_seeds_only_timers_added_after(hass: HomeAssistant) -> None:
+    entry = make_entry([G2], **{CONF_KNOWN_CLOUD_IDS: ["g2"]})
+    await setup(hass, entry)
+    assert hass.states.get("number.valve_g2_watering_duration").state == "10.0"
+    hass.config_entries.async_update_entry(entry, options={CONF_DEFAULT_DURATION: 300})
+    await hass.async_block_till_done()
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, CONF_DEVICES: [G2, XD], CONF_KNOWN_CLOUD_IDS: ["g2", "xd"]}
+    )
+    await hass.async_block_till_done()
+    # The timer already set up keeps its number, the new one starts at 5 min.
+    assert hass.states.get("number.valve_g2_watering_duration").state == "10.0"
+    assert hass.states.get("number.valve_xd_watering_duration").state == "5.0"
+    assert entry.runtime_data.coordinators["g2"].preferred_duration_sec == 600
+    assert entry.runtime_data.coordinators["xd"].preferred_duration_sec == 300
 
 
 async def test_delete_device_from_device_page(hass: HomeAssistant) -> None:

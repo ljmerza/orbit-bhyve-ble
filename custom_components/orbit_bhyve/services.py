@@ -28,7 +28,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity_platform import async_get_platforms
 
 from .connection import BHyveBleConnection
-from .const import CONF_EMAIL, CONF_PASSWORD, DEFAULT_DURATION, DOMAIN
+from .const import CONF_EMAIL, CONF_PASSWORD, DOMAIN
 from .coordinator import (
     BHyveConfigEntry,
     BHyveDeviceCoordinator,
@@ -206,7 +206,10 @@ async def _async_refresh_devices(hass: HomeAssistant, call: ServiceCall) -> None
 
 
 async def _async_start_watering(hass: HomeAssistant, call: ServiceCall) -> None:
-    duration = call.data.get("duration", DEFAULT_DURATION)
+    # No duration falls through to the valve's own default: the timer's
+    # Watering duration number, which starts at the Default watering duration
+    # option.
+    duration: int | None = call.data.get("duration")
     wanted: list[str] = call.data.get("entity_id", [])
     found: set[str] = set()
     for platform in async_get_platforms(hass, DOMAIN):
@@ -415,7 +418,7 @@ def async_setup_services(hass: HomeAssistant) -> None:
         partial(_async_start_watering, hass),
         schema=vol.Schema({
             vol.Required("entity_id"): cv.entity_ids,
-            vol.Optional("duration", default=DEFAULT_DURATION):
+            vol.Optional("duration"):
                 vol.All(vol.Coerce(int), vol.Range(min=1, max=65535)),
         }),
     )

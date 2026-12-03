@@ -145,9 +145,10 @@ Per discovered sprinkler device:
   valve is commanded closed) and **No flow** (valve open but nothing
   flowing; disabled by default until field-confirmed — you can test it by
   starting a run with the faucet closed).
-- **Default watering duration** (`number` entity, minutes) — per device.
-  The valve uses this when `start_watering` is called without an
-  explicit duration. Restored across HA restarts.
+- **Watering duration** (`number` entity, minutes) — per device.
+  The valve uses this when it's opened without a duration, including
+  `start_watering` without a `duration`. A new timer starts at the
+  **Default watering duration** option. Restored across HA restarts.
 - **Sync** button per device — forces a fresh BLE connect + init
   handshake. Useful after a long idle, or to refresh the battery
   reading on demand without waiting for the next poll.
@@ -236,8 +237,8 @@ when the time is up.
 
 - `entity_id` (required): the B-Hyve valve entities to open, as a target. A
   target that isn't a B-Hyve valve is an error
-- `duration` (optional): how long to water, in seconds, 1 to 65535. Defaults
-  to 600
+- `duration` (optional): how long to water, in seconds, 1 to 65535. Leave it
+  out and each valve uses its timer's **Watering duration** number
 
 ### `orbit_bhyve.stop_all`
 
@@ -348,8 +349,11 @@ so an automation step that relied on that now stops the automation. Add
 
 ## Options flow
 
-- **Default watering duration** (sec) — used when `start_watering` is called
-  without an explicit duration
+- **Default watering duration** (sec, default 600) — where each new timer's
+  **Watering duration** number starts. That number is what a valve uses when
+  it's opened without a duration, `start_watering` included. Timers already
+  set up keep their own number, so changing this option doesn't change them.
+  Set those on each timer's device page instead
 - **Disconnect after idle** (sec) — pooled BLE connection closes after this
   many seconds idle to free the proxy slot
 - **Polling interval — idle** (sec) — how often to refresh state when no
@@ -371,6 +375,8 @@ so an automation step that relied on that now stops the automation. Add
   `AA:BB:CC:DD:EE:FF=0xEB42`. Leave it blank otherwise
 
 Options apply in place, so saving them doesn't reconnect any timer.
+**Default watering duration** only applies to timers added after you change
+it.
 
 ## Reconfigure (adding a device you bought later)
 

@@ -51,10 +51,11 @@ async def async_setup_entry(
     entry: BHyveConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    default_duration_sec = entry.options.get(CONF_DEFAULT_DURATION, DEFAULT_DURATION)
-
     @callback
     def _add(coordinators: list[BHyveDeviceCoordinator]) -> None:
+        # Read per add, so a timer added after the option changed starts at the
+        # new value without a reload.
+        default_duration_sec = entry.options.get(CONF_DEFAULT_DURATION, DEFAULT_DURATION)
         entities: list[NumberEntity] = []
         for coord in coordinators:
             entities.append(BHyveDurationNumber(coord, default_duration_sec))
