@@ -27,7 +27,6 @@ from bleak import BleakClient
 from bleak.exc import BleakError
 from bleak_retry_connector import establish_connection
 from homeassistant.components import persistent_notification
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -42,7 +41,7 @@ from .connection import (
     heal_proxy_address_type,
 )
 from .const import AES_CHAR, CONF_EMAIL, CONF_PASSWORD, DOMAIN
-from .coordinator import BHyveDeviceCoordinator, loaded_coordinators
+from .coordinator import BHyveConfigEntry, BHyveDeviceCoordinator, loaded_coordinators
 from .devices import BHyveBleDeviceBase
 
 _LOGGER = logging.getLogger(__name__)
@@ -81,7 +80,7 @@ Stage = list[str]
 
 
 def async_start_recovery(
-    hass: HomeAssistant, entry: ConfigEntry, coordinator: BHyveDeviceCoordinator
+    hass: HomeAssistant, entry: BHyveConfigEntry, coordinator: BHyveDeviceCoordinator
 ) -> None:
     """Button path: recover a configured device in the background."""
     device = coordinator.device
@@ -93,7 +92,7 @@ def async_start_recovery(
 
 
 def async_start_recovery_by_address(
-    hass: HomeAssistant, entry: ConfigEntry, address: str
+    hass: HomeAssistant, entry: BHyveConfigEntry, address: str
 ) -> None:
     """Action path: recover whatever HT25-0000 answers at `address`."""
     mac = address.strip().upper()
@@ -119,7 +118,7 @@ def async_start_recovery_by_address(
 
 def _start(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: BHyveConfigEntry,
     mac: str,
     name: str,
     job: Callable[[Notify, Stage], Awaitable[int]],
@@ -187,7 +186,7 @@ async def _run(
 
 async def _recover_device(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: BHyveConfigEntry,
     device: BHyveBleDeviceBase,
     notify: Notify,
     stage: Stage,
@@ -203,7 +202,7 @@ async def _recover_device(
 
 
 async def _recover_address(
-    hass: HomeAssistant, entry: ConfigEntry, mac: str, notify: Notify, stage: Stage
+    hass: HomeAssistant, entry: BHyveConfigEntry, mac: str, notify: Notify, stage: Stage
 ) -> int:
     version = await _flash(hass, entry, mac, ADDRESS_ONLY_HARDWARE, notify, stage, None)
     # No network key for a timer that isn't configured, so check the GATT table
@@ -229,7 +228,7 @@ async def _connect(hass: HomeAssistant, mac: str) -> BleakClient:
 
 async def _flash(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: BHyveConfigEntry,
     mac: str,
     hardware: str,
     notify: Notify,
@@ -321,7 +320,7 @@ async def _verify_by_gatt(hass: HomeAssistant, mac: str, version: int, notify: N
 
 
 async def _fetch_image(
-    hass: HomeAssistant, entry: ConfigEntry, hardware: str
+    hass: HomeAssistant, entry: BHyveConfigEntry, hardware: str
 ) -> tuple[bytes, int]:
     email = entry.data.get(CONF_EMAIL)
     password = entry.data.get(CONF_PASSWORD)

@@ -8,19 +8,20 @@ from __future__ import annotations
 
 import logging
 
-from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .cloud import CloudAuthError, CloudConnectionError, OrbitCloudClient
 from .const import CONF_DEVICES, CONF_EMAIL, CONF_KNOWN_CLOUD_IDS, CONF_PASSWORD, DOMAIN
+from .coordinator import BHyveConfigEntry
 from .merge import default_selection, merge_device_lists, next_known_ids
 
 _LOGGER = logging.getLogger(__name__)
 
 
-async def async_refresh_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+async def async_refresh_entry(hass: HomeAssistant, entry: BHyveConfigEntry) -> bool:
     """Re-query the cloud and MERGE into entry.data[CONF_DEVICES].
 
     Same semantics as the reconfigure picker with its defaults accepted:

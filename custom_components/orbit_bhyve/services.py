@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 from functools import partial
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     # Newer Home Assistant swaps voluptuous for probatio at import time
@@ -29,7 +29,12 @@ from homeassistant.helpers.entity_platform import async_get_platforms
 
 from .connection import BHyveBleConnection
 from .const import CONF_EMAIL, CONF_PASSWORD, DEFAULT_DURATION, DOMAIN
-from .coordinator import BHyveDeviceCoordinator, loaded_coordinators, loaded_entries
+from .coordinator import (
+    BHyveConfigEntry,
+    BHyveDeviceCoordinator,
+    loaded_coordinators,
+    loaded_entries,
+)
 from .devices.base import (
     PROGRAM_SLOTS,
     SLOT_LETTERS,
@@ -42,6 +47,7 @@ from .devices.protobuf import BHyveProtobufDevice
 from .entity import BLE_ERRORS, async_ble_action
 from .recovery import async_start_recovery_by_address
 from .refresh import async_refresh_entry
+from .valve import BHyveZoneValve
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -182,7 +188,10 @@ def _connection_for_mac(hass: HomeAssistant, mac: str) -> BHyveBleConnection:
 
 async def _async_refresh_devices(hass: HomeAssistant, call: ServiceCall) -> None:
     wanted = call.data.get("config_entry_id")
-    entries = hass.config_entries.async_entries(DOMAIN)
+    entries = [
+        cast(BHyveConfigEntry, entry)
+        for entry in hass.config_entries.async_entries(DOMAIN)
+    ]
     if wanted:
         wanted_ids = set(wanted)
         entries = [e for e in entries if e.entry_id in wanted_ids]
@@ -204,9 +213,9 @@ async def _async_start_watering(hass: HomeAssistant, call: ServiceCall) -> None:
         if platform.domain != "valve":
             continue
         for entity in list(platform.entities.values()):
-            if entity.entity_id in wanted:
+            if isinstance(entity, BHyveZoneValve) and entity.entity_id in wanted:
                 found.add(entity.entity_id)
-                await entity.async_open_valve(duration=duration)  # type: ignore[attr-defined]
+                await entity.async_open_valve(duration=duration)
     if missing := [eid for eid in wanted if eid not in found]:
         raise ServiceValidationError(
             translation_domain=DOMAIN,
