@@ -37,6 +37,19 @@ when the WAN goes down.
 > may change the encryption protocol or trailer algorithm. If the official
 > B-Hyve app prompts you to update, decline.
 
+## Prerequisites
+
+Have these ready before you install, both install routes need them.
+
+- A B-Hyve account with your timers already added in the B-Hyve app. Setup
+  reads the timers and their Bluetooth keys from that account, so a timer
+  that isn't on it can't be set up
+- A connectable Bluetooth adapter on the Home Assistant host, or an ESPHome
+  Bluetooth proxy, in range of every timer. Every command is sent over a
+  Bluetooth connection to the timer, so hearing its adverts isn't enough
+- The Bluetooth integration set up in Home Assistant (Settings → Devices &
+  Services → Bluetooth). It usually sets itself up once an adapter is found
+
 ## Install via HACS (recommended)
 
 1. **HACS → Integrations → ⋮ menu → Custom repositories**
