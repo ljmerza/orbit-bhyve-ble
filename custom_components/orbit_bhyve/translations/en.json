@@ -34,6 +34,10 @@
           "password": "Your current B-Hyve app password for {email}."
         }
       },
+      "reconfigure": {
+        "title": "Update B-Hyve devices",
+        "description": "Couldn't re-run device discovery for {email}. Nothing was changed. Fix the problem below, then submit to try again."
+      },
       "reconfigure_auth": {
         "title": "B-Hyve — confirm password",
         "description": "The saved password for {email} was rejected by the Orbit cloud. Enter it again to re-run device discovery.",
@@ -70,9 +74,7 @@
       "already_configured": "An account is already configured.",
       "reauth_successful": "Re-authentication successful.",
       "reconfigure_successful": "Device list updated.",
-      "cannot_connect": "Cannot reach the Orbit cloud API. Nothing was changed — try again later.",
       "no_devices": "The Orbit cloud returned no devices for this account. Nothing was changed.",
-      "unknown": "Unexpected error re-querying the Orbit cloud. Nothing was changed.",
       "invalid_auth": "The Orbit cloud rejected the saved password. Re-authenticate the account, then try again.",
       "device_added": "Added {name} to your B-Hyve account.",
       "not_on_account": "This timer isn't on any B-Hyve account set up here. If it's on another account, add that account from Add Integration.",

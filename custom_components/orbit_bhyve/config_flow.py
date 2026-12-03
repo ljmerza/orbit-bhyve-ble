@@ -248,7 +248,8 @@ class BHyveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """⋮ → Reconfigure: re-run cloud discovery and re-show the device picker.
 
         Saved credentials are reused silently; only a CloudAuthError drops the
-        user to a password prompt.
+        user to a password prompt. Any other cloud error shows this step as a
+        confirm-only form with the error, and submitting it tries again.
         """
         entry = self._get_reconfigure_entry()
         self._email = entry.data.get(CONF_EMAIL)
@@ -261,11 +262,17 @@ class BHyveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         error = await self._async_discover()
         if error == "invalid_auth":
             return await self.async_step_reconfigure_auth()
-        if error is not None:
-            # No form is on screen yet, so there's nowhere to render an inline
-            # error — abort with a reason the user can read, entry untouched.
-            return self.async_abort(reason=error)
-        return await self.async_step_reconfigure_devices()
+        if error is None:
+            return await self.async_step_reconfigure_devices()
+        # The cloud is down, threw something unexpected or listed no devices.
+        # The entry is untouched; keep the flow open so the user can retry
+        # once it's fixed instead of starting Reconfigure over.
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=vol.Schema({}),
+            errors={"base": error},
+            description_placeholders={"email": self._email},
+        )
 
     async def async_step_reconfigure_auth(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Password re-prompt when the saved credential no longer authenticates.

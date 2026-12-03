@@ -260,12 +260,13 @@ def test_missing_credentials_go_straight_to_password_prompt(monkeypatch):
     assert result["step_id"] == "reconfigure_auth"
 
 
-def test_connection_failure_aborts_without_touching_entry(monkeypatch):
+def test_connection_failure_shows_retry_without_touching_entry(monkeypatch):
     entry = _entry([_rec("a")], known=["a"])
     flow = _flow(monkeypatch, entry, [CloudConnectionError("down")])
     result = asyncio.run(flow.async_step_reconfigure())
-    assert result["type"] == "abort"
-    assert result["reason"] == "cannot_connect"
+    assert result["type"] == "form"
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == {"base": "cannot_connect"}
     assert flow.hass.config_entries.updated == []
     assert flow.hass.config_entries.reloaded == []
 

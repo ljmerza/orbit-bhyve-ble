@@ -299,12 +299,60 @@ async def test_reconfigure_bad_password_prompts(hass: HomeAssistant, cloud: Any)
     assert entry.data[CONF_PASSWORD] == "new"
 
 
-async def test_reconfigure_cloud_down_aborts(hass: HomeAssistant, cloud: Any) -> None:
+@pytest.mark.parametrize("outcome, error", [
+    (CloudConnectionError(), "cannot_connect"),
+    (CloudKeyNotFound(), "unknown"),
+    (RuntimeError(), "unknown"),
+    ([], "no_devices"),
+])
+async def test_reconfigure_cloud_errors_recover(
+    hass: HomeAssistant, cloud: Any, outcome: Any, error: str
+) -> None:
+    entry = await _loaded_entry(hass, [G2])
+    cloud.outcome = outcome
+    result = await _start_reconfigure(hass, entry)
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == {"base": error}
+    assert entry.data[CONF_DEVICES] == [G2]
+
+    # Still failing: the form stays up with the error.
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == {"base": error}
+
+    cloud.outcome = [G2, XD]
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "reconfigure_devices"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_INCLUDE: ["g2", "xd"]}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_PASSWORD] == "pw"
+    assert set(entry.runtime_data.coordinators) == {"g2", "xd"}
+
+
+async def test_reconfigure_retry_hits_bad_password(hass: HomeAssistant, cloud: Any) -> None:
     entry = await _loaded_entry(hass, [G2])
     cloud.outcome = CloudConnectionError()
     result = await _start_reconfigure(hass, entry)
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "cannot_connect"
+    assert result["errors"] == {"base": "cannot_connect"}
+
+    # The password changed while the cloud was down: the retry asks for it.
+    cloud.outcome = CloudAuthError()
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["step_id"] == "reconfigure_auth"
+    cloud.outcome = [G2]
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: "new"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_INCLUDE: ["g2"]}
+    )
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_PASSWORD] == "new"
 
 
 @pytest.mark.parametrize("outcome, error", [
