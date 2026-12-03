@@ -84,6 +84,15 @@ class _FakeConfigEntries:
     async def async_reload(self, entry_id):
         self.reloaded.append(entry_id)
 
+    def async_entry_for_domain_unique_id(self, domain, unique_id):
+        # No other account is set up, so a new email never matches one.
+        return None
+
+    class flow:
+        @staticmethod
+        def async_progress_by_handler(handler, **_kw):
+            return []
+
 
 class _FakeHass:
     def __init__(self, entry):
@@ -304,11 +313,14 @@ def test_unchecking_disappeared_device_removes_it(monkeypatch):
 def test_initial_setup_still_creates_entry(monkeypatch):
     entry = _entry([])
     flow = _flow(monkeypatch, entry, [[_rec("a"), _rec("b")]], source="user")
-    flow._email = "a@b.c"
-    flow._password = "pw"
-    flow._discovered = [_rec("a"), _rec("b")]
+    result = asyncio.run(
+        flow.async_step_user({CONF_EMAIL: " A@b.c ", CONF_PASSWORD: "pw"})
+    )
+    assert result["step_id"] == "pick_devices"
     result = asyncio.run(flow.async_step_pick_devices({CONF_INCLUDE: ["a"]}))
     assert result["type"] == "create_entry"
+    # Keyed on the lower-cased email, so the same account can't be added twice.
+    assert result["context"]["unique_id"] == "a@b.c"
     assert [r["cloud_id"] for r in result["data"][CONF_DEVICES]] == ["a"]
     # Both offered ids are recorded, so "b" reads as excluded — not new — next time.
     assert result["data"][CONF_KNOWN_CLOUD_IDS] == ["a", "b"]
