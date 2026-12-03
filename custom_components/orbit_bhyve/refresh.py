@@ -13,7 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .cloud import CloudAuthError, CloudConnectionError, OrbitCloudClient
+from .cloud import CloudAuthError, CloudConnectionError, CloudKeyNotFound, OrbitCloudClient
 from .const import CONF_DEVICES, CONF_EMAIL, CONF_KNOWN_CLOUD_IDS, CONF_PASSWORD, DOMAIN
 from .coordinator import BHyveConfigEntry
 from .merge import default_selection, merge_device_lists, next_known_ids
@@ -61,6 +61,12 @@ async def async_refresh_entry(hass: HomeAssistant, entry: BHyveConfigEntry) -> b
             translation_domain=DOMAIN,
             translation_key="cloud_unreachable",
             translation_placeholders={"error": str(err)},
+        ) from err
+    except CloudKeyNotFound as err:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="cloud_keys_not_found",
+            translation_placeholders={"email": email, "error": str(err)},
         ) from err
 
     stored = list(entry.data.get(CONF_DEVICES, []))

@@ -18,7 +18,11 @@ from homeassistant.config_entries import ConfigEntryState  # noqa: E402
 from homeassistant.exceptions import HomeAssistantError  # noqa: E402
 
 from orbit_bhyve import refresh as rf  # noqa: E402
-from orbit_bhyve.cloud import CloudAuthError, CloudConnectionError  # noqa: E402
+from orbit_bhyve.cloud import (  # noqa: E402
+    CloudAuthError,
+    CloudConnectionError,
+    CloudKeyNotFound,
+)
 from orbit_bhyve.const import (  # noqa: E402
     CONF_DEVICES,
     CONF_EMAIL,
@@ -170,6 +174,23 @@ def test_connection_error_raises_and_leaves_entry_alone(monkeypatch):
         asyncio.run(rf.async_refresh_entry(hass, entry))
     assert hass.config_entries.updated == []
     assert hass.config_entries.reloaded == []
+
+
+@pytest.mark.parametrize("exc, key", [
+    (CloudConnectionError("down"), "cloud_unreachable"),
+    # Every key path answered 401/403/404. Used to escape the action untranslated.
+    (CloudKeyNotFound("none of the key paths returned 200"), "cloud_keys_not_found"),
+])
+def test_cloud_failure_raises_translated_error(monkeypatch, exc, key):
+    entry = _entry([_rec("a")], known=["a"])
+    hass = _setup(monkeypatch, exc)
+    with pytest.raises(HomeAssistantError) as err:
+        asyncio.run(rf.async_refresh_entry(hass, entry))
+    assert err.value.translation_domain == "orbit_bhyve"
+    assert err.value.translation_key == key
+    assert err.value.__cause__ is exc
+    assert hass.config_entries.updated == []
+    assert entry.reauth_started == 0
 
 
 def test_entry_without_credentials_is_skipped(monkeypatch):

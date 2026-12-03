@@ -108,6 +108,19 @@ def test_login_network_failure() -> None:
         _run(OrbitCloudClient(session).login("a@b.c", "pw"))  # type: ignore[arg-type]
 
 
+def test_total_timeout_is_a_connection_error() -> None:
+    # aiohttp's ClientTimeout(total=...) raises a bare TimeoutError, which
+    # isn't an aiohttp.ClientError.
+    for routes, call in (
+        ({"/session": TimeoutError()}, lambda c: c.login("a@b.c", "pw")),
+        ({"/devices": TimeoutError()}, lambda c: c.list_devices()),
+        ({"/meshes/m1": TimeoutError()}, lambda c: c.get_mesh("m1")),
+    ):
+        client = OrbitCloudClient(_Session(routes))  # type: ignore[arg-type]
+        with pytest.raises(CloudConnectionError, match="TimeoutError"):
+            _run(call(client))
+
+
 @pytest.mark.parametrize("method, path, arg", [
     ("list_devices", "/devices", ()),
     ("get_firmware_update", "/device_updates/hardware_version/ht25-0001", ("ht25-0001",)),

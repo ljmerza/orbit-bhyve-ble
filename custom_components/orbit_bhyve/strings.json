@@ -418,6 +418,9 @@
     "recovery_running": {
       "message": "{name}: firmware recovery is already running."
     },
+    "cloud_keys_not_found": {
+      "message": "The Orbit cloud didn't return the network keys for {email}: {error}"
+    },
     "cloud_auth_failed": {
       "message": "The Orbit cloud rejected the saved credentials for {email}."
     },
