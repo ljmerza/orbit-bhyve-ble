@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 import struct
 import time
@@ -102,41 +103,62 @@ def clock_payload(now: datetime) -> bytes:
     return struct.pack("<Ih", int(now.timestamp()), offset_mins)
 
 
+_MAC_RE = re.compile(r"[0-9A-F]{2}(?::[0-9A-F]{2}){5}")
+
+
+def _parse_hub_mesh_pair(chunk: str) -> tuple[str, int]:
+    """Parse one `MAC=id` pair. Raises ValueError saying what's wrong."""
+    mac, sep, value = chunk.partition("=")
+    if not sep:
+        raise ValueError(f"missing '=' in {chunk!r}")
+    mac = mac.strip().upper()
+    if not _MAC_RE.fullmatch(mac):
+        raise ValueError(f"{mac!r} is not a MAC address in {chunk!r}")
+    try:
+        hub_id = int(value.strip(), 0)
+    except ValueError:
+        raise ValueError(f"{value.strip()!r} is not a number in {chunk!r}") from None
+    if not 0 <= hub_id <= 0xFFFF:
+        raise ValueError(f"{hub_id} out of range (0..65535) in {chunk!r}")
+    return mac, hub_id
+
+
+def _hub_mesh_chunks(raw: str) -> list[str]:
+    return [c.strip() for c in (raw or "").split(",") if c.strip()]
+
+
 def parse_hub_mesh_overrides(raw: str) -> dict[str, int]:
     """Parse the `hub_mesh_overrides` option into {MAC: hub_mesh_id}.
 
     Format is comma-separated `MAC=id` pairs, id decimal or 0x-hex:
         "AA:BB:CC:DD:EE:FF=0xEB42, 11:22:33:44:55:66=9021"
 
-    MACs are upper-cased so lookup matches BHyveBleDeviceBase.mac. Malformed
-    pairs are skipped with a warning rather than failing the whole entry — one
-    typo shouldn't take the integration down at setup. Kept HA-free so it is
-    unit-testable standalone (same rationale as accumulate_gallons)."""
+    MACs are upper-cased so lookup matches BHyveBleDeviceBase.mac. The options
+    flow rejects malformed pairs (invalid_hub_mesh_overrides), but one stored
+    before that check is skipped with a warning rather than failing the whole
+    entry, since one typo shouldn't take the integration down at setup. Kept
+    HA-free so it is unit-testable standalone (same rationale as
+    accumulate_gallons)."""
     out: dict[str, int] = {}
-    for chunk in (raw or "").split(","):
-        chunk = chunk.strip()
-        if not chunk:
-            continue
-        mac, sep, value = chunk.partition("=")
-        if not sep:
-            _LOGGER.warning("hub_mesh_overrides: missing '=' in %r, skipped", chunk)
-            continue
+    for chunk in _hub_mesh_chunks(raw):
         try:
-            hub_id = int(value.strip(), 0)
-        except ValueError:
-            _LOGGER.warning(
-                "hub_mesh_overrides: %r is not a number in %r, skipped",
-                value.strip(), chunk,
-            )
+            mac, hub_id = _parse_hub_mesh_pair(chunk)
+        except ValueError as err:
+            _LOGGER.warning("hub_mesh_overrides: %s, skipped", err)
             continue
-        if not 0 <= hub_id <= 0xFFFF:
-            _LOGGER.warning(
-                "hub_mesh_overrides: %d out of range (0..65535) in %r, skipped",
-                hub_id, chunk,
-            )
-            continue
-        out[mac.strip().upper()] = hub_id
+        out[mac] = hub_id
     return out
+
+
+def invalid_hub_mesh_overrides(raw: str) -> list[str]:
+    """Return the pairs in a `hub_mesh_overrides` value that won't parse."""
+    bad: list[str] = []
+    for chunk in _hub_mesh_chunks(raw):
+        try:
+            _parse_hub_mesh_pair(chunk)
+        except ValueError:
+            bad.append(chunk)
+    return bad
 
 
 class BHyveHT25Device(BHyveBleDeviceBase):

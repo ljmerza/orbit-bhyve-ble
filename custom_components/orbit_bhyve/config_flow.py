@@ -67,6 +67,7 @@ from .const import (
     DOMAIN,
 )
 from .coordinator import BHyveConfigEntry
+from .devices.ht25 import invalid_hub_mesh_overrides
 from .merge import default_selection, merge_device_lists, next_known_ids
 
 if TYPE_CHECKING:
@@ -538,9 +539,14 @@ class BHyveOptionsFlow(config_entries.OptionsFlow):
         self.entry = entry
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
-        opts = self.entry.options
+            if invalid_hub_mesh_overrides(user_input.get(CONF_HUB_MESH_OVERRIDES, "")):
+                errors[CONF_HUB_MESH_OVERRIDES] = "invalid_hub_mesh_overrides"
+            else:
+                return self.async_create_entry(title="", data=user_input)
+        # On an error, re-show what was typed rather than the saved options.
+        opts = {**self.entry.options, **(user_input or {})}
         schema = vol.Schema({
             vol.Required(CONF_DEFAULT_DURATION,
                          default=opts.get(CONF_DEFAULT_DURATION, DEFAULT_DURATION)):
@@ -567,4 +573,4 @@ class BHyveOptionsFlow(config_entries.OptionsFlow):
                                           DEFAULT_HUB_MESH_OVERRIDES)):
                 str,
         })
-        return self.async_show_form(step_id="init", data_schema=schema)
+        return self.async_show_form(step_id="init", data_schema=schema, errors=errors)

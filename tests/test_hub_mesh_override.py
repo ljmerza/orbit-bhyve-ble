@@ -7,7 +7,11 @@ No hardware or Home Assistant required.
 """
 from __future__ import annotations
 
-from orbit_bhyve.devices.ht25 import BHyveHT25Device, parse_hub_mesh_overrides
+from orbit_bhyve.devices.ht25 import (
+    BHyveHT25Device,
+    invalid_hub_mesh_overrides,
+    parse_hub_mesh_overrides,
+)
 
 MAC = "AA:BB:CC:DD:EE:FF"
 
@@ -53,6 +57,19 @@ def test_out_of_range_ids_are_skipped():
     assert parse_hub_mesh_overrides(f"{MAC}=65536") == {}
     assert parse_hub_mesh_overrides(f"{MAC}=-1") == {}
     assert parse_hub_mesh_overrides(f"{MAC}=65535") == {MAC: 0xFFFF}
+
+
+def test_pair_without_a_mac_is_skipped():
+    # It could never match a device, so it's dropped like any other typo.
+    assert parse_hub_mesh_overrides(f"nonsense=0xEB42, {MAC}=1") == {MAC: 1}
+
+
+def test_invalid_pairs_are_listed_for_the_options_form():
+    assert invalid_hub_mesh_overrides("") == []
+    assert invalid_hub_mesh_overrides(f" {MAC}=0xEB42 , 11:22:33:44:55:66=9021 ") == []
+    assert invalid_hub_mesh_overrides(
+        f"{MAC}, {MAC}=x, {MAC}=65536, nonsense=1, {MAC}=0xEB42"
+    ) == [MAC, f"{MAC}=x", f"{MAC}=65536", "nonsense=1"]
 
 
 # --- hub_mesh_address resolution -------------------------------------------

@@ -104,6 +104,9 @@
           "hub_mesh_overrides": "Read the id off a BTSnoop capture of the B-Hyve app's init frame."
         }
       }
+    },
+    "error": {
+      "invalid_hub_mesh_overrides": "Each override has to be MAC=id, like AA:BB:CC:DD:EE:FF=0xEB42, with an id from 0 to 65535 in decimal or 0x hex. Separate them with commas."
     }
   },
   "services": {

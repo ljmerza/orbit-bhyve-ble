@@ -648,3 +648,45 @@ async def test_options_flow(hass: HomeAssistant) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options == new
     assert entry.runtime_data.coordinators["g2"].poll_idle == 900
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "AA:BB:CC:DD:EE:FF",
+        "AA:BB:CC:DD:EE:FF=notanumber",
+        "AA:BB:CC:DD:EE:FF=65536",
+        "nonsense=0xEB42",
+        "AA:BB:CC:DD:EE:FF=0xEB42, 11:22:33:44:55:66",
+    ],
+)
+async def test_options_flow_rejects_bad_hub_mesh_overrides(
+    hass: HomeAssistant, bad: str
+) -> None:
+    entry = await _loaded_entry(hass, [G2])
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    new = {
+        CONF_DEFAULT_DURATION: 300,
+        CONF_IDLE_DISCONNECT: 30,
+        CONF_POLL_IDLE: 900,
+        CONF_POLL_WATERING: 20,
+        CONF_FLOW_COUNTS_PER_GALLON: 1000,
+        CONF_MESH_STATUS_POLL: False,
+        CONF_HUB_MESH_OVERRIDES: bad,
+    }
+    result = await hass.config_entries.options.async_configure(result["flow_id"], new)
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "init"
+    assert result["errors"] == {CONF_HUB_MESH_OVERRIDES: "invalid_hub_mesh_overrides"}
+    assert entry.options == {}
+    # The form keeps what was typed, so only the bad pair needs fixing.
+    defaults = {
+        str(key): key.default() for key in result["data_schema"].schema
+    }
+    assert defaults[CONF_HUB_MESH_OVERRIDES] == bad
+    assert defaults[CONF_POLL_IDLE] == 900
+
+    fixed = {**new, CONF_HUB_MESH_OVERRIDES: "aa:bb:cc:dd:ee:ff=0xEB42, 11:22:33:44:55:66=9021"}
+    result = await hass.config_entries.options.async_configure(result["flow_id"], fixed)
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options == fixed

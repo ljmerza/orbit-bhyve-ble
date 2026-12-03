@@ -372,7 +372,8 @@ so an automation step that relied on that now stops the automation. Add
 - **Hub mesh ID overrides** (text, default blank) — only for an HT25 whose
   watering commands get dropped because the cloud didn't report its hub's mesh
   ID. Comma separated `MAC=id` pairs, decimal or `0x` hex, e.g.
-  `AA:BB:CC:DD:EE:FF=0xEB42`. Leave it blank otherwise
+  `AA:BB:CC:DD:EE:FF=0xEB42`. Leave it blank otherwise. A pair that isn't a
+  MAC address and an id from 0 to 65535 is rejected when you save
 
 Options apply in place, so saving them doesn't reconnect any timer.
 **Default watering duration** only applies to timers added after you change
