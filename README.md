@@ -51,6 +51,47 @@ when the WAN goes down.
 2. Restart HA
 3. **Settings → Devices & Services → Add Integration → "Orbit B-Hyve BLE"**
 
+## Setup parameters
+
+Setup asks for two things and then a device picker.
+
+- `Email` and `Password` are your B-Hyve app login. They're sent to the Orbit
+  cloud at setup and again only when you reconfigure, call
+  `orbit_bhyve.refresh_devices` or recover a timer's firmware. The password is
+  stored in the config entry so those can run without asking again
+- `Devices to add` lists every timer on the account. Each checked one gets a
+  device in Home Assistant. Hubs aren't listed because they don't water
+  anything. You can change the selection later with **Reconfigure**
+
+Everything else lives in the options flow below and has a default, so you can
+skip it on day one.
+
+## Bluetooth discovery
+
+Home Assistant's Bluetooth integration watches for anything advertising the
+B-Hyve service and shows a **Discovered** card for it. If you haven't added
+your account yet, confirming the card takes you into the normal sign in. If you
+have, confirming looks the timer up on your saved account and adds just that
+timer to it, with no reload and no other device touched.
+
+B-Hyve hubs and your neighbor's timers advertise the same service, so you may
+see cards for those too. Confirming one that isn't on your account stops with
+"isn't on any B-Hyve account", and **Ignore** hides it for good.
+
+## Removal
+
+To remove the whole integration go to Settings → Devices & Services → Orbit
+B-Hyve BLE → ⋮ → **Delete**. That removes every device and entity it created
+and any repair issues it raised. Nothing on the timers changes, so their stored
+programs keep running on their own. Then uninstall it from HACS (or delete
+`custom_components/orbit_bhyve/` for a manual install) and restart Home
+Assistant.
+
+To drop one timer and keep the rest, open the device page → ⋮ → **Delete**, or
+uncheck it in **Reconfigure**. It stays unchecked the next time you reconfigure.
+The last timer on an account can't be deleted this way because an account with
+no devices can't set up, so delete the integration entry instead.
+
 ## What you get
 
 Per discovered sprinkler device:
@@ -186,6 +227,20 @@ registry.
   days (weekdays / even / odd / every-N-days), start time(s), per-zone
   run durations. Optionally enable it in the same call
 - `orbit_bhyve.delete_program` — clear a program slot
+- `orbit_bhyve.recover_firmware` — re-send the official firmware to an
+  `HT25-0000` stuck in its bootloader, by MAC `address`. See "Recovering a
+  timer stuck after a firmware update" below
+- `orbit_bhyve.probe_status`, `orbit_bhyve.probe_send` and
+  `orbit_bhyve.probe_magic` are debug actions for reverse engineering a new
+  model or firmware. `probe_status` forces a fresh connect and init,
+  `probe_send` sends a raw inner frame as hex, and `probe_magic` changes a
+  device's frame magic byte until the next restart. The decoded replies go to
+  the Home Assistant log. You don't need them for normal use
+
+Every action raises an error you can see in the UI or an automation trace when
+it fails, for example when a timer doesn't confirm a write or a target isn't a
+B-Hyve device. `stop_all` still tries every timer before it reports the ones
+that didn't confirm.
 
 > **Watering programs are for non-Smart slots.** The device stores up to six
 > program slots; this integration reads and writes their schedules over BLE.
@@ -214,6 +269,12 @@ registry.
 - **Mesh live status poll** (bool, default off) — HT25 mesh timers connect
   over BLE on each idle poll to read live watering state and battery.
   Battery trade-off: ~96 connects/day at the default idle cadence
+- **Hub mesh ID overrides** (text, default blank) — only for an HT25 whose
+  watering commands get dropped because the cloud didn't report its hub's mesh
+  ID. Comma separated `MAC=id` pairs, decimal or `0x` hex, e.g.
+  `AA:BB:CC:DD:EE:FF=0xEB42`. Leave it blank otherwise
+
+Options apply in place, so saving them doesn't reconnect any timer.
 
 ## Reconfigure (adding a device you bought later)
 
@@ -298,6 +359,134 @@ phone-app traffic. Different hardware families (HT25 vs HT34A) use different
 inner plaintext formats and different magic bytes; the per-model device
 classes encode that. Adding a new model = drop a `devices/htXX.py` and
 register it.
+
+## How data is updated
+
+This is a local polling integration. Each timer has its own poll, every 15
+minutes while idle and every 30 seconds while a zone is running (both are in
+the options flow). Gen2 and XD timers connect over BLE and read their status on
+every poll. HT25 mesh timers are passive by default and take their state from
+command acks and a wall clock timer, unless you turn on **Mesh live status
+poll**. While a connection is open the timer also pushes acks and status
+frames, which update the entities right away instead of waiting for the next
+poll.
+
+After 3 polls in a row time out, the timer's state entities (valve, watering,
+battery, flow and so on) go unavailable and the log says so once. They come
+back on the next poll that gets through, which is logged once too. The
+settings entities, **Connected**, **Sync** and the signal and timeout
+diagnostics stay available, because they're how you find out what's wrong.
+
+The cloud isn't polled at all. Adding a timer to your B-Hyve account doesn't
+show up until you reconfigure, call `refresh_devices` or confirm its
+Bluetooth discovery card. A reconfigure that adds or removes timers applies to
+the running entry without a reload. Only a change to a timer that's already set
+up, like a new network key, reloads the entry.
+
+## Use cases
+
+- Water the garden from a Home Assistant schedule that knows about the
+  weather, and keep the B-Hyve app's own programs as a fallback
+- Stop every timer when a rain sensor or forecast says it's raining
+- Get a phone notification when a Gen2 valve reports **Leak detected**, or when
+  a timer's battery gets low
+- Track water use per tap on the Energy dashboard's water section using the
+  **Water used** sensors
+
+## Examples
+
+Water the front beds for 20 minutes at sunrise unless it rained.
+
+```yaml
+automation:
+  - alias: Front beds at sunrise
+    triggers:
+      - trigger: sun
+        event: sunrise
+    conditions:
+      - condition: state
+        entity_id: binary_sensor.rain_today
+        state: "off"
+    actions:
+      - action: orbit_bhyve.start_watering
+        data:
+          entity_id: valve.front_beds_zone
+          duration: 1200
+```
+
+Stop everything as soon as it starts raining.
+
+```yaml
+automation:
+  - alias: Stop watering when it rains
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.rain_sensor
+        to: "on"
+    actions:
+      - action: orbit_bhyve.stop_all
+```
+
+Tell me when a timer's battery drops below 20%.
+
+```yaml
+automation:
+  - alias: B-Hyve battery low
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.front_beds_battery
+        below: 20
+    actions:
+      - action: notify.notify
+        data:
+          message: Front beds timer battery is low
+```
+
+## Known limitations
+
+- Each timer allows one BLE session at a time. While Home Assistant is
+  connected the B-Hyve app can't reach that timer, and the other way around.
+  Turning on **Flow measurement** holds the session for the whole run
+- You need a connectable Bluetooth adapter or ESPHome Bluetooth proxy in range
+  of every timer. Until Home Assistant has one, setup waits and retries
+- HT25 mesh timers don't see runs started from the app or a hub schedule
+  unless **Mesh live status poll** is on, which costs battery
+- HT25 flow data only covers runs started from Home Assistant
+- Programs are read and written on the Gen2 and XD family only. B-Hyve Smart
+  watering and weather adjustments live in the cloud and aren't available
+- Hubs (`BH1-0001`) aren't supported
+- The rain delay preset and battery chemistry options show the same English
+  labels in every language. They're stored as those labels, so translating
+  them would break existing automations
+- New firmware can change the protocol. See the warning under "Supported
+  hardware"
+
+## Troubleshooting
+
+- **Setup keeps retrying.** Home Assistant has no connectable Bluetooth
+  adapter or proxy yet. Check Settings → Devices & Services → Bluetooth
+- **A start or stop "isn't confirmed".** Check the timer's **Status** sensor
+  first, because a **Low battery** timer keeps answering polls but won't
+  water. Then look at **Signal strength** and **Consecutive timeouts**, and
+  move a proxy closer if the link is weak
+- **A timer is unavailable.** It missed 3 polls in a row, usually range or a
+  flat battery. Press **Sync** to try a connect now
+- **A repair says a timer has no network key.** The cloud didn't return one at
+  setup. Run **Reconfigure** or `orbit_bhyve.refresh_devices` to fetch it again
+- **A repair says a timer is stuck in its bootloader.** See "Recovering a
+  timer stuck after a firmware update" above
+- **A repair says a model is unsupported.** Open an issue with the
+  integration's diagnostics attached, or uncheck the timer in Reconfigure to
+  clear it
+
+For anything else turn on debug logging, reproduce the problem, then attach
+the log and the diagnostics download to an issue.
+
+```yaml
+logger:
+  logs:
+    custom_components.orbit_bhyve: debug
+```
 
 ## Credits
 
