@@ -1,6 +1,11 @@
 {
   "domain": "orbit_bhyve",
   "name": "Orbit B-Hyve BLE",
+  "bluetooth": [
+    {
+      "service_uuid": "0000fe32-0000-1000-8000-00805f9b34fb"
+    }
+  ],
   "codeowners": ["@ljmerza"],
   "config_flow": true,
   "dependencies": ["bluetooth"],
