@@ -1,5 +1,6 @@
 {
   "config": {
+    "flow_title": "{name}",
     "step": {
       "user": {
         "title": "B-Hyve account",
@@ -7,6 +8,10 @@
         "data": {
           "email": "Email",
           "password": "Password"
+        },
+        "data_description": {
+          "email": "The email you sign in to the B-Hyve app with.",
+          "password": "Your B-Hyve app password. It's only sent to the Orbit cloud, at setup and when you refresh or reconfigure."
         }
       },
       "pick_devices": {
@@ -14,6 +19,9 @@
         "description": "Found {count} device(s). Uncheck any you don't want HA to manage.",
         "data": {
           "include": "Devices to add"
+        },
+        "data_description": {
+          "include": "Each checked timer gets a device in Home Assistant. You can change this later with Reconfigure."
         }
       },
       "reauth_confirm": {
@@ -21,6 +29,9 @@
         "description": "Your saved Orbit credentials no longer authenticate. Enter the password again.",
         "data": {
           "password": "Password"
+        },
+        "data_description": {
+          "password": "Your current B-Hyve app password for {email}."
         }
       },
       "reconfigure_auth": {
@@ -28,6 +39,9 @@
         "description": "The saved password for {email} was rejected by the Orbit cloud. Enter it again to re-run device discovery.",
         "data": {
           "password": "Password"
+        },
+        "data_description": {
+          "password": "Your current B-Hyve app password for {email}."
         }
       },
       "reconfigure_devices": {
@@ -35,7 +49,14 @@
         "description": "Re-queried the Orbit cloud: {count} device(s), {new} new, {missing} no longer on the account. New devices are pre-checked; devices you excluded before stay unchecked. Devices marked \"no longer on the Orbit account\" keep working over BLE while they stay checked — uncheck one to remove it and its entities. If this is the first time you have reconfigured this entry, devices you excluded during the original setup may reappear checked: the entry never recorded them. Uncheck them once and the choice sticks.",
         "data": {
           "include": "Devices to keep"
+        },
+        "data_description": {
+          "include": "Unchecking a device removes it and its entities from Home Assistant."
         }
+      },
+      "bluetooth_confirm": {
+        "title": "Discovered B-Hyve timer",
+        "description": "Found {name} ({address}). If you haven't added your Orbit account yet you'll sign in next. If you have, the timer is looked up on your saved account and added to it."
       }
     },
     "error": {
@@ -51,7 +72,10 @@
       "reconfigure_successful": "Device list updated.",
       "cannot_connect": "Cannot reach the Orbit cloud API. Nothing was changed — try again later.",
       "no_devices": "The Orbit cloud returned no devices for this account. Nothing was changed.",
-      "unknown": "Unexpected error re-querying the Orbit cloud. Nothing was changed."
+      "unknown": "Unexpected error re-querying the Orbit cloud. Nothing was changed.",
+      "invalid_auth": "The Orbit cloud rejected the saved password. Re-authenticate the account, then try again.",
+      "device_added": "Added {name} to your B-Hyve account.",
+      "not_on_account": "This timer isn't on any B-Hyve account set up here. If it's on another account, add that account from Add Integration."
     }
   },
   "options": {
@@ -66,11 +90,45 @@
           "flow_counts_per_gallon": "Flow calibration (sensor counts per gallon)",
           "mesh_status_poll": "Mesh live status poll — HT25 connects over BLE on each idle poll to read watering state and battery (costs battery: ~96 connects/day at the default cadence)",
           "hub_mesh_overrides": "Hub mesh ID overrides — optional, only if the cloud doesn't report your hub's mesh ID. Comma-separated MAC=id pairs, decimal or 0x-hex (e.g. \"AA:BB:CC:DD:EE:FF=0xEB42\"). Leave blank unless watering commands are being dropped."
+        },
+        "data_description": {
+          "default_duration_sec": "Used when a valve is opened without a duration and the device's Watering duration number isn't set.",
+          "idle_disconnect_sec": "How long a BLE session stays open after the last command, so the proxy slot is freed.",
+          "poll_idle_sec": "How often each timer is polled while nothing is watering. Each poll is a BLE connect on battery-powered timers.",
+          "poll_watering_sec": "How often each timer is polled while a zone is running.",
+          "flow_counts_per_gallon": "Converts the Gen2 flow counter to gallons. Gen1 HT25 timers use their own Flow calibration number instead.",
+          "mesh_status_poll": "Off by default to save AA batteries. Without it HT25 state comes from command acks and a wall-clock timer.",
+          "hub_mesh_overrides": "Read the id off a BTSnoop capture of the B-Hyve app's init frame."
         }
       }
     }
   },
   "services": {
+    "probe_magic": {
+      "name": "Probe frame magic (debug)",
+      "description": "Override a device's frame magic and trailer byte and force a reconnect, to test whether a firmware uses a different inner-protocol magic. Lasts until Home Assistant restarts.",
+      "fields": {
+        "mac": {"name": "MAC address", "description": "Device MAC, e.g. 44:67:55:52:99:01."},
+        "magic": {"name": "Magic byte", "description": "The magic and trailer byte to use (0-255)."}
+      }
+    },
+    "probe_status": {
+      "name": "Probe device status (debug)",
+      "description": "Force a fresh BLE connect and init on a device. No actuation. Decoded plaintext lands in the Home Assistant log.",
+      "fields": {
+        "mac": {"name": "MAC address", "description": "Device MAC, e.g. 44:67:55:52:99:01."}
+      }
+    },
+    "probe_send": {
+      "name": "Probe send frame (debug)",
+      "description": "Send an arbitrary inner-plaintext frame to a device; decoded replies land in the Home Assistant log. For reverse-engineering only.",
+      "fields": {
+        "mac": {"name": "MAC address", "description": "Device MAC, e.g. 44:67:55:52:99:01."},
+        "plaintext": {"name": "Plaintext (hex)", "description": "Inner frame as hex."},
+        "magic": {"name": "Magic byte override", "description": "Optional. Override the frame magic and trailer byte (0-255); forces a reconnect."},
+        "drain_ms": {"name": "Drain window (ms)", "description": "How long to collect notification replies after the write."}
+      }
+    },
     "start_watering": {
       "name": "Start watering",
       "description": "Start watering on a specific zone for a given duration.",
@@ -135,8 +193,89 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "connected": {
+        "name": "Connected"
+      },
+      "watering": {
+        "name": "Watering"
+      },
+      "problem": {
+        "name": "Problem"
+      },
+      "leak_detected": {
+        "name": "Leak detected"
+      },
+      "no_flow": {
+        "name": "No flow"
+      }
+    },
+    "button": {
+      "sync": {
+        "name": "Sync"
+      },
+      "check_flow": {
+        "name": "Check flow"
+      },
+      "identify": {
+        "name": "Identify"
+      },
+      "recover_firmware": {
+        "name": "Recover firmware"
+      },
+      "run_program": {
+        "name": "Run program {letter}"
+      },
+      "skip_zone": {
+        "name": "Skip zone"
+      }
+    },
+    "number": {
+      "button_run_time": {
+        "name": "Button run time"
+      },
+      "flow_calibration": {
+        "name": "Flow calibration"
+      },
+      "watering_duration": {
+        "name": "Watering duration"
+      },
+      "rain_delay": {
+        "name": "Rain delay"
+      }
+    },
+    "select": {
+      "rain_delay_preset": {
+        "name": "Rain delay preset"
+      },
+      "battery_chemistry": {
+        "name": "Battery chemistry"
+      }
+    },
     "sensor": {
+      "battery": {
+        "name": "Battery"
+      },
+      "battery_voltage": {
+        "name": "Battery voltage"
+      },
+      "signal_strength": {
+        "name": "Signal strength"
+      },
+      "flow_rate": {
+        "name": "Flow rate"
+      },
+      "water_used": {
+        "name": "Water used"
+      },
+      "flow_rate_device": {
+        "name": "Flow rate (device)"
+      },
+      "rain_delay_ends": {
+        "name": "Rain delay ends"
+      },
       "device_status": {
+        "name": "Status",
         "state": {
           "idle": "Idle",
           "low_battery": "Low battery",
@@ -145,13 +284,43 @@
           "mesh_offline": "Mesh offline"
         }
       },
+      "last_successful_poll": {
+        "name": "Last successful poll"
+      },
+      "consecutive_timeouts": {
+        "name": "Consecutive timeouts"
+      },
+      "watering_ends": {
+        "name": "Watering ends"
+      },
+      "next_run": {
+        "name": "Next run"
+      },
+      "gen1_flow_rate": {
+        "name": "Flow rate"
+      },
+      "gen1_water_used": {
+        "name": "Water used"
+      },
+      "program": {
+        "name": "Program {letter}",
+        "state": {
+          "enabled": "Enabled",
+          "disabled": "Disabled",
+          "empty": "Empty"
+        }
+      },
       "firmware_version": {
         "name": "Firmware version"
       },
       "last_run_water_used": {
         "name": "Last run water used"
       },
+      "battery_device": {
+        "name": "Battery (device reported)"
+      },
       "rain_sensor": {
+        "name": "Rain sensor",
         "state": {
           "disabled": "Disabled",
           "not_raining": "Not raining",
@@ -159,10 +328,112 @@
         }
       }
     },
-    "number": {
-      "button_run_time": {
-        "name": "Button run time"
+    "switch": {
+      "flow_measurement": {
+        "name": "Flow measurement"
+      },
+      "automatic_watering": {
+        "name": "Automatic watering"
+      },
+      "program_enable": {
+        "name": "Program {letter}"
       }
+    },
+    "valve": {
+      "zone": {
+        "name": "Zone"
+      },
+      "zone_station": {
+        "name": "Zone {station}"
+      }
+    }
+  },
+  "exceptions": {
+    "no_devices": {
+      "message": "This B-Hyve account has no devices configured. Delete the entry and add it again."
+    },
+    "no_bluetooth_scanner": {
+      "message": "No connectable Bluetooth adapter or proxy is available yet."
+    },
+    "update_failed": {
+      "message": "Updating {name} failed: {error}"
+    },
+    "write_not_confirmed": {
+      "message": "{name}: {action} write not confirmed (see log)"
+    },
+    "ble_action_failed": {
+      "message": "{name}: {action} failed over Bluetooth: {error}"
+    },
+    "start_not_confirmed": {
+      "message": "{name} ({mac} {model}): START not confirmed by the device"
+    },
+    "stop_not_confirmed": {
+      "message": "{name} ({mac} {model}): {reason}"
+    },
+    "no_entry_match": {
+      "message": "No B-Hyve account matches {entry_ids}."
+    },
+    "not_a_valve": {
+      "message": "{entity_ids} isn't a B-Hyve valve."
+    },
+    "stop_all_failed": {
+      "message": "Couldn't confirm stopping {names}."
+    },
+    "device_not_found": {
+      "message": "No configured B-Hyve device has the address {mac}."
+    },
+    "device_not_connectable": {
+      "message": "{mac} has no Bluetooth connection (a hub, or a device without a network key)."
+    },
+    "invalid_hex": {
+      "message": "The plaintext isn't valid hex."
+    },
+    "no_program_device": {
+      "message": "No B-Hyve valve with watering programs (HT34A / HT25G2) matches the target."
+    },
+    "weekdays_required": {
+      "message": "The weekdays day mode needs at least one weekday."
+    },
+    "interval_days_required": {
+      "message": "The interval day mode needs interval_days."
+    },
+    "invalid_program": {
+      "message": "Invalid program: {error}"
+    },
+    "program_not_confirmed": {
+      "message": "{names}: program slot {slot} write not confirmed (see log)."
+    },
+    "program_read_failed": {
+      "message": "Couldn't read programs from {name}: {error}"
+    },
+    "no_firmware_account": {
+      "message": "No loaded B-Hyve account with saved credentials to download firmware with."
+    },
+    "recovery_unsupported": {
+      "message": "{name} is {hardware}; firmware recovery only supports HT25-0000."
+    },
+    "recovery_running": {
+      "message": "{name}: firmware recovery is already running."
+    },
+    "cloud_auth_failed": {
+      "message": "The Orbit cloud rejected the saved credentials for {email}."
+    },
+    "cloud_unreachable": {
+      "message": "The Orbit cloud is unreachable: {error}"
+    }
+  },
+  "issues": {
+    "bootloader": {
+      "title": "{name} is stuck in its bootloader",
+      "description": "{name} ({mac}) answered in bootloader mode, which happens after a failed firmware update. It blinks white every couple of seconds and won't water. Press its Recover firmware button, or run the orbit_bhyve.recover_firmware action with its address. This goes away once the timer is back in normal mode."
+    },
+    "missing_network_key": {
+      "title": "{name} has no Bluetooth network key",
+      "description": "The Orbit cloud didn't return a network key for {name} ({hardware}), so Home Assistant can't talk to it over Bluetooth and it has no entities. Run Reconfigure on the B-Hyve entry or the orbit_bhyve.refresh_devices action to fetch it again."
+    },
+    "unsupported_model": {
+      "title": "{name} is an unsupported B-Hyve model",
+      "description": "{name} reports hardware {hardware} with firmware {firmware}, which this integration doesn't know how to talk to yet, so it was skipped. Open an issue with its diagnostics if you'd like it supported, or uncheck it with Reconfigure to make this go away."
     }
   }
 }

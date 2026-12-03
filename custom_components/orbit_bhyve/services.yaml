@@ -176,6 +176,28 @@ get_program:
         select:
           options: [A, B, C, D]
 
+probe_magic:
+  name: Probe frame magic (debug)
+  description: Override a device's frame magic and trailer byte and force a reconnect, to test whether a firmware uses a different inner-protocol magic. Lasts until Home Assistant restarts.
+  fields:
+    mac:
+      name: MAC address
+      description: Device MAC, e.g. 44:67:55:52:99:01.
+      required: true
+      example: "44:67:55:52:99:01"
+      selector:
+        text:
+    magic:
+      name: Magic byte
+      description: The magic and trailer byte to use (0-255).
+      required: true
+      example: 17
+      selector:
+        number:
+          min: 0
+          max: 255
+          mode: box
+
 probe_status:
   name: Probe device status (debug)
   description: Force a fresh BLE connect + 8-step init on a device. No actuation. Decoded plaintext lands in the HA log via connection._on_notify. Used for protocol decoding work (e.g., finding battery bytes).
