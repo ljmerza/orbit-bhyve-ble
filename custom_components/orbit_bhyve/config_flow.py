@@ -13,13 +13,17 @@ Reauth flow re-prompts only the password.
 Options flow exposes polling intervals + idle disconnect.
 
 Bluetooth discovery: a timer advertising the B-Hyve service starts a flow.
-With no account set up yet it leads into the normal login; with one, confirming
-looks the timer up on the saved account(s) and adds just that device in place.
+With an account set up, a timer that's on it is added in place straight away.
+Otherwise a confirm card shows: with no account it leads into the normal
+login; with one, confirming looks the timer up on the saved account(s) again.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
-from typing import TYPE_CHECKING, Any
+import time
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     # Newer Home Assistant swaps voluptuous for probatio at import time
@@ -29,8 +33,8 @@ if TYPE_CHECKING:
 else:
     import voluptuous as vol
 from homeassistant import config_entries
-from homeassistant.config_entries import ConfigEntry, ConfigEntryState, ConfigFlowResult
-from homeassistant.core import callback
+from homeassistant.config_entries import ConfigEntryState, ConfigFlowResult
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     SelectOptionDict,
@@ -71,6 +75,38 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+# How long one account lookup answers Bluetooth discovery. Every B-Hyve
+# advertiser in range that isn't configured (hubs, a neighbour's timers) starts
+# a flow when Home Assistant starts, and each one looks itself up on the saved
+# accounts. They share one cloud call per account instead of one each.
+ACCOUNT_LOOKUP_TTL_SEC = 300
+_ACCOUNT_LOOKUP_KEY = f"{DOMAIN}_account_lookup"
+
+
+@dataclass
+class _AccountLookup:
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    results: dict[str, tuple[float, list[dict[str, Any]]]] = field(default_factory=dict)
+
+
+async def _async_cached_discover(
+    hass: HomeAssistant, email: str, password: str
+) -> list[dict[str, Any]]:
+    """OrbitCloudClient.discover, shared across flows for ACCOUNT_LOOKUP_TTL_SEC.
+
+    Only successful lookups are kept. The lock makes flows started together
+    wait for the first one's answer instead of each calling the cloud.
+    """
+    lookup: _AccountLookup = hass.data.setdefault(_ACCOUNT_LOOKUP_KEY, _AccountLookup())
+    async with lookup.lock:
+        cached = lookup.results.get(email.lower())
+        if cached is not None and time.monotonic() - cached[0] < ACCOUNT_LOOKUP_TTL_SEC:
+            return cached[1]
+        client = OrbitCloudClient(async_get_clientsession(hass))
+        devices = await client.discover(email, password)
+        lookup.results[email.lower()] = (time.monotonic(), devices)
+        return devices
+
 
 class BHyveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
@@ -87,16 +123,21 @@ class BHyveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._catalogue: list[dict[str, Any]] = []   # discovered + stored-only survivors
         self._default_ids: list[str] = []            # picker pre-check set
 
-    async def _async_discover(self) -> str | None:
+    async def _async_discover(self, *, use_cache: bool = False) -> str | None:
         """Run cloud discovery into self._discovered.
 
         Returns a strings.json error key, or None on success. Shared by the
-        setup, reconfigure and reconfigure-auth steps so all three classify
-        cloud failures identically.
+        setup, reconfigure, reconfigure-auth and Bluetooth steps so they all
+        classify cloud failures identically. use_cache is for Bluetooth
+        discovery only, see _async_cached_discover.
         """
-        client = OrbitCloudClient(async_get_clientsession(self.hass))
+        email, password = self._email or "", self._password or ""
         try:
-            self._discovered = await client.discover(self._email or "", self._password or "")
+            if use_cache:
+                self._discovered = await _async_cached_discover(self.hass, email, password)
+            else:
+                client = OrbitCloudClient(async_get_clientsession(self.hass))
+                self._discovered = await client.discover(email, password)
         except CloudAuthError:
             return "invalid_auth"
         except CloudConnectionError:
@@ -291,17 +332,17 @@ class BHyveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         return self._picker_form("reconfigure_devices")
 
-    def _get_reconfigure_entry(self) -> ConfigEntry:
+    def _get_reconfigure_entry(self) -> BHyveConfigEntry:
         # Deliberately shadows HA >= 2024.11's ConfigFlow._get_reconfigure_entry
         # so this flow still works on the 2024.6 floor declared in hacs.json —
         # same trick as _get_reauth_entry below.
         return self._entry_from_context()
 
-    def _entry_from_context(self) -> ConfigEntry:
+    def _entry_from_context(self) -> BHyveConfigEntry:
         entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
         if entry is None:  # pragma: no cover - HA only starts these flows for an entry
             raise config_entries.UnknownEntry(self.context["entry_id"])
-        return entry
+        return cast(BHyveConfigEntry, entry)
 
     async def async_step_reauth(self, entry_data: dict[str, Any]) -> ConfigFlowResult:
         self._email = entry_data.get(CONF_EMAIL)
@@ -340,8 +381,41 @@ class BHyveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             description_placeholders={"email": self._email or ""},
         )
 
-    def _get_reauth_entry(self) -> ConfigEntry:
+    def _get_reauth_entry(self) -> BHyveConfigEntry:
         return self._entry_from_context()
+
+    def _account_entries(self) -> list[BHyveConfigEntry]:
+        """Account entries with saved credentials, ignored entries left out."""
+        return [
+            cast(BHyveConfigEntry, entry)
+            for entry in self._async_current_entries(include_ignore=False)
+            if entry.data.get(CONF_EMAIL) and entry.data.get(CONF_PASSWORD)
+        ]
+
+    async def _async_find_on_accounts(
+        self, accounts: list[BHyveConfigEntry], *, use_cache: bool
+    ) -> tuple[BHyveConfigEntry, dict[str, Any]] | str | None:
+        """Look the discovered address up on each saved account.
+
+        Returns the owning entry and its record, else the last cloud error key,
+        else None when every account answered and none has the timer.
+        """
+        error: str | None = None
+        for entry in accounts:
+            self._email = entry.data[CONF_EMAIL]
+            self._password = entry.data[CONF_PASSWORD]
+            if (error := await self._async_discover(use_cache=use_cache)) is not None:
+                continue
+            record = next(
+                (
+                    r for r in self._discovered
+                    if (r.get("mac") or "").upper() == self._discovery_address
+                ),
+                None,
+            )
+            if record is not None:
+                return entry, record
+        return error
 
     async def async_step_bluetooth(
         self, discovery_info: BluetoothServiceInfoBleak
@@ -359,50 +433,65 @@ class BHyveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self._discovery_address = address
         self._discovery_name = discovery_info.name or address
         self.context["title_placeholders"] = {"name": self._discovery_name}
+
+        # A timer that's on a saved account is added straight away, no card to
+        # confirm: the user already put it on the account (dynamic-devices).
+        # Anything else (a hub, a neighbour's timer, a timer not on the account
+        # yet, or the cloud being down) gets the confirm card as before.
+        if accounts := self._account_entries():
+            found = await self._async_find_on_accounts(accounts, use_cache=True)
+            if isinstance(found, tuple):
+                entry, record = found
+                stored = {r.get("cloud_id") for r in entry.data.get(CONF_DEVICES, [])}
+                known = entry.data.get(CONF_KNOWN_CLOUD_IDS)
+                if record["cloud_id"] in stored:
+                    return self.async_abort(reason="already_configured")
+                if known is not None and record["cloud_id"] in known:
+                    # Offered before and not kept: the user unchecked it in
+                    # Reconfigure or deleted it from its device page. Respect
+                    # that; Reconfigure can bring it back.
+                    return self.async_abort(
+                        reason="device_excluded",
+                        description_placeholders={"name": record["name"]},
+                    )
+                if known is not None:
+                    return await self._async_add_discovered_record(entry, record)
+                # An entry from before known ids were recorded can't tell a
+                # new timer from one the user left out at setup, so it asks.
         return await self.async_step_bluetooth_confirm()
 
     async def async_step_bluetooth_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Confirm, then sign in (no account yet) or add the timer to its account."""
-        if user_input is None:
-            self._set_confirm_only()
-            return self.async_show_form(
-                step_id="bluetooth_confirm",
-                description_placeholders={
-                    "name": self._discovery_name or "",
-                    "address": self._discovery_address or "",
-                },
-            )
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            accounts = self._account_entries()
+            if not accounts:
+                return await self.async_step_user()
+            # Fresh lookup: the user may have just added the timer to the account.
+            found = await self._async_find_on_accounts(accounts, use_cache=False)
+            if isinstance(found, tuple):
+                return await self._async_add_discovered_record(*found)
+            if found not in ("cannot_connect", "unknown"):
+                # Not on any account, or one a retry won't fix (the saved
+                # password no longer works, or the account has no devices).
+                return self.async_abort(reason=found or "not_on_account")
+            # The cloud didn't answer: keep the card so confirming retries.
+            errors["base"] = found
 
-        accounts = [
-            entry
-            for entry in self._async_current_entries(include_ignore=False)
-            if entry.data.get(CONF_EMAIL) and entry.data.get(CONF_PASSWORD)
-        ]
-        if not accounts:
-            return await self.async_step_user()
-
-        error: str | None = None
-        for entry in accounts:
-            self._email = entry.data[CONF_EMAIL]
-            self._password = entry.data[CONF_PASSWORD]
-            if (error := await self._async_discover()) is not None:
-                continue
-            record = next(
-                (
-                    r for r in self._discovered
-                    if (r.get("mac") or "").upper() == self._discovery_address
-                ),
-                None,
-            )
-            if record is None:
-                continue
-            return await self._async_add_discovered_record(entry, record)
-        return self.async_abort(reason=error or "not_on_account")
+        self._set_confirm_only()
+        return self.async_show_form(
+            step_id="bluetooth_confirm",
+            errors=errors,
+            description_placeholders={
+                "name": self._discovery_name or "",
+                "address": self._discovery_address or "",
+            },
+        )
 
     async def _async_add_discovered_record(
-        self, entry: ConfigEntry, record: dict[str, Any]
+        self, entry: BHyveConfigEntry, record: dict[str, Any]
     ) -> ConfigFlowResult:
         """Append one record to an account entry without touching the others.
 

@@ -56,7 +56,7 @@
       },
       "bluetooth_confirm": {
         "title": "Discovered B-Hyve timer",
-        "description": "Found {name} ({address}). If you haven't added your Orbit account yet you'll sign in next. If you have, the timer is looked up on your saved account and added to it."
+        "description": "Found {name} ({address}). If you haven't added your Orbit account yet you'll sign in next. If you have, it wasn't on your saved account a moment ago. Confirm to look it up again and add it, for example after adding it in the B-Hyve app."
       }
     },
     "error": {
@@ -75,7 +75,8 @@
       "unknown": "Unexpected error re-querying the Orbit cloud. Nothing was changed.",
       "invalid_auth": "The Orbit cloud rejected the saved password. Re-authenticate the account, then try again.",
       "device_added": "Added {name} to your B-Hyve account.",
-      "not_on_account": "This timer isn't on any B-Hyve account set up here. If it's on another account, add that account from Add Integration."
+      "not_on_account": "This timer isn't on any B-Hyve account set up here. If it's on another account, add that account from Add Integration.",
+      "device_excluded": "{name} is on your B-Hyve account, but you removed it from Home Assistant. Use Reconfigure to add it back."
     }
   },
   "options": {

@@ -39,7 +39,7 @@ from custom_components.orbit_bhyve.const import (  # noqa: E402
     DOMAIN,
 )
 
-from ha_common import G2, XD, make_entry  # noqa: E402
+from ha_common import G2, XD, make_entry, setup  # noqa: E402
 
 pytestmark = pytest.mark.usefixtures("ha_ready")
 
@@ -171,6 +171,12 @@ async def test_user_flow_errors_recover(
         result["flow_id"], {CONF_EMAIL: "a@b.c", CONF_PASSWORD: "pw"}
     )
     assert result["step_id"] == "pick_devices"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_INCLUDE: ["g2"]}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == "a@b.c"
 
 
 async def test_user_flow_aborts_for_configured_account(hass: HomeAssistant) -> None:
@@ -210,18 +216,6 @@ async def test_reauth(hass: HomeAssistant, cloud: Any, loaded: bool) -> None:
     assert result["step_id"] == "reauth_confirm"
     assert result["description_placeholders"]["email"] == "a@b.c"
 
-    for exc, error in (
-        (CloudAuthError(), "invalid_auth"),
-        (CloudConnectionError(), "cannot_connect"),
-        (RuntimeError(), "unknown"),
-    ):
-        cloud.login_outcome = exc
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_PASSWORD: "bad"}
-        )
-        assert result["errors"] == {"base": error}
-
-    cloud.login_outcome = None
     with patch.object(hass.config_entries, "async_reload", return_value=True) as reload:
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_PASSWORD: "new"}
@@ -231,6 +225,36 @@ async def test_reauth(hass: HomeAssistant, cloud: Any, loaded: bool) -> None:
     assert entry.data[CONF_PASSWORD] == "new"
     # A loaded entry isn't bounced: the password is only used for cloud calls.
     assert reload.called is not loaded
+
+
+@pytest.mark.parametrize("exc, error", [
+    (CloudAuthError(), "invalid_auth"),
+    (CloudConnectionError(), "cannot_connect"),
+    (RuntimeError(), "unknown"),
+])
+async def test_reauth_errors_recover(
+    hass: HomeAssistant, cloud: Any, exc: Exception, error: str
+) -> None:
+    entry = await _loaded_entry(hass, [G2])
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_REAUTH, "entry_id": entry.entry_id},
+        data=entry.data,
+    )
+    cloud.login_outcome = exc
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: "bad"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": error}
+
+    cloud.login_outcome = None
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: "new"}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reauth_successful"
+    assert entry.data[CONF_PASSWORD] == "new"
 
 
 # --- reconfigure --------------------------------------------------------------
@@ -283,7 +307,68 @@ async def test_reconfigure_cloud_down_aborts(hass: HomeAssistant, cloud: Any) ->
     assert result["reason"] == "cannot_connect"
 
 
+@pytest.mark.parametrize("outcome, error", [
+    (CloudAuthError(), "invalid_auth"),
+    (CloudConnectionError(), "cannot_connect"),
+    (CloudKeyNotFound(), "unknown"),
+    (RuntimeError(), "unknown"),
+    ([], "no_devices"),
+])
+async def test_reconfigure_password_prompt_errors_recover(
+    hass: HomeAssistant, cloud: Any, outcome: Any, error: str
+) -> None:
+    entry = await _loaded_entry(hass, [G2])
+    cloud.outcome = CloudAuthError()
+    result = await _start_reconfigure(hass, entry)
+    assert result["step_id"] == "reconfigure_auth"
+
+    cloud.outcome = outcome
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: "still-wrong"}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure_auth"
+    assert result["errors"] == {"base": error}
+
+    cloud.outcome = [G2, XD]
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PASSWORD: "new"}
+    )
+    assert result["step_id"] == "reconfigure_devices"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_INCLUDE: ["g2", "xd"]}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert entry.data[CONF_PASSWORD] == "new"
+    assert set(entry.runtime_data.coordinators) == {"g2", "xd"}
+
+
+async def test_reconfigure_empty_selection_recovers(hass: HomeAssistant) -> None:
+    entry = await _loaded_entry(hass, [G2])
+    result = await _start_reconfigure(hass, entry)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_INCLUDE: []}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure_devices"
+    assert result["errors"] == {"base": "no_devices_selected"}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_INCLUDE: ["xd"]}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "reconfigure_successful"
+    assert [r["cloud_id"] for r in entry.data[CONF_DEVICES]] == ["xd"]
+
+
 # --- Bluetooth discovery ------------------------------------------------------
+
+def _account(devices: list[dict[str, Any]]) -> MockConfigEntry:
+    """An account entry that has recorded which timers it offered."""
+    return make_entry(devices, **{CONF_KNOWN_CLOUD_IDS: [d["cloud_id"] for d in devices]})
 
 async def _discover(hass: HomeAssistant, address: str, name: str | None = "BH-Valve") -> Any:
     return await hass.config_entries.flow.async_init(
@@ -306,10 +391,17 @@ async def test_bluetooth_without_account_leads_to_login(hass: HomeAssistant) -> 
         result["flow_id"], {CONF_EMAIL: "a@b.c", CONF_PASSWORD: "pw"}
     )
     assert result["step_id"] == "pick_devices"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_INCLUDE: ["g2", "xd"]}
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == "a@b.c"
+    assert [r["cloud_id"] for r in result["result"].data[CONF_DEVICES]] == ["g2", "xd"]
 
 
 async def test_bluetooth_already_configured_device(hass: HomeAssistant) -> None:
-    make_entry([G2]).add_to_hass(hass)
+    _account([G2]).add_to_hass(hass)
     result = await _discover(hass, G2["mac"])
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
@@ -323,12 +415,14 @@ async def test_bluetooth_ignored_address(hass: HomeAssistant) -> None:
     assert result["reason"] == "already_configured"
 
 
-async def test_bluetooth_adds_device_to_loaded_account(hass: HomeAssistant) -> None:
-    entry = await _loaded_entry(hass, [G2])
-    result = await _discover(hass, XD["mac"], name=None)
-    assert result["description_placeholders"]["name"] == XD["mac"]
+async def test_bluetooth_adds_timer_on_the_account_without_asking(
+    hass: HomeAssistant,
+) -> None:
+    """dynamic-devices: a timer on a saved account is added straight away."""
+    entry = _account([G2])
+    await setup(hass, entry)
     with patch.object(hass.config_entries, "async_reload") as reload:
-        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+        result = await _discover(hass, XD["mac"], name=None)
         await hass.async_block_till_done()
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "device_added"
@@ -337,42 +431,151 @@ async def test_bluetooth_adds_device_to_loaded_account(hass: HomeAssistant) -> N
     assert [r["cloud_id"] for r in entry.data[CONF_DEVICES]] == ["g2", "xd"]
     assert "xd" in entry.data[CONF_KNOWN_CLOUD_IDS]
     assert set(entry.runtime_data.coordinators) == {"g2", "xd"}
+    assert hass.states.get("valve.valve_xd_zone_1") is not None
 
 
 async def test_bluetooth_reloads_unloaded_account(hass: HomeAssistant) -> None:
-    entry = make_entry([G2])
+    entry = _account([G2])
     entry.add_to_hass(hass)
-    result = await _discover(hass, XD["mac"])
     with patch.object(hass.config_entries, "async_reload", return_value=True) as reload:
-        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+        result = await _discover(hass, XD["mac"])
     assert result["reason"] == "device_added"
     reload.assert_called_once_with(entry.entry_id)
 
 
+async def test_bluetooth_leaves_an_excluded_timer_alone(hass: HomeAssistant) -> None:
+    """Unchecked in Reconfigure or deleted from its device page: not re-added."""
+    entry = make_entry([G2], **{CONF_KNOWN_CLOUD_IDS: ["g2", "xd"]})
+    entry.add_to_hass(hass)
+    result = await _discover(hass, XD["mac"])
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "device_excluded"
+    assert result["description_placeholders"] == {"name": XD["name"]}
+    assert [r["cloud_id"] for r in entry.data[CONF_DEVICES]] == ["g2"]
+
+
+async def test_bluetooth_asks_on_an_entry_without_known_ids(hass: HomeAssistant) -> None:
+    """A legacy entry never recorded what the user left out at setup."""
+    entry = _account([G2])
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(
+        entry, data={k: v for k, v in entry.data.items() if k != CONF_KNOWN_CLOUD_IDS}
+    )
+    result = await _discover(hass, XD["mac"])
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "bluetooth_confirm"
+    with patch.object(hass.config_entries, "async_reload", return_value=True):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["reason"] == "device_added"
+    assert sorted(entry.data[CONF_KNOWN_CLOUD_IDS]) == ["g2", "xd"]
+
+
+async def test_bluetooth_timer_stored_under_another_address(hass: HomeAssistant) -> None:
+    """Its cloud_id is already configured, just with a stale MAC."""
+    entry = make_entry([G2, {**XD, "mac": None}], **{CONF_KNOWN_CLOUD_IDS: ["g2", "xd"]})
+    entry.add_to_hass(hass)
+    result = await _discover(hass, XD["mac"])
+    assert result["reason"] == "already_configured"
+
+
+async def test_bluetooth_lookups_share_one_cloud_call(
+    hass: HomeAssistant, cloud: Any
+) -> None:
+    """Hubs and a neighbour's timers all start flows at once at startup."""
+    _account([G2]).add_to_hass(hass)
+    first = await _discover(hass, "44:67:55:00:00:77")
+    second = await _discover(hass, "44:67:55:00:00:78")
+    assert first["step_id"] == second["step_id"] == "bluetooth_confirm"
+    assert len(cloud.seen) == 1
+
+    # A lookup that failed isn't kept.
+    cloud.outcome = CloudConnectionError()
+    with patch(
+        "custom_components.orbit_bhyve.config_flow.ACCOUNT_LOOKUP_TTL_SEC", 0
+    ):
+        await _discover(hass, "44:67:55:00:00:79")
+        await _discover(hass, "44:67:55:00:00:7A")
+    assert len(cloud.seen) == 3
+
+
+async def test_bluetooth_timer_added_to_account_after_discovery(
+    hass: HomeAssistant, cloud: Any
+) -> None:
+    """Not on the account when it was first heard; confirming looks again."""
+    entry = _account([G2])
+    entry.add_to_hass(hass)
+    cloud.outcome = [G2]
+    result = await _discover(hass, XD["mac"])
+    assert result["step_id"] == "bluetooth_confirm"
+    cloud.outcome = [G2, XD]
+    with patch.object(hass.config_entries, "async_reload", return_value=True):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["reason"] == "device_added"
+    assert [r["cloud_id"] for r in entry.data[CONF_DEVICES]] == ["g2", "xd"]
+
+
 async def test_bluetooth_device_on_no_account(hass: HomeAssistant, cloud: Any) -> None:
-    make_entry([G2]).add_to_hass(hass)
+    _account([G2]).add_to_hass(hass)
     result = await _discover(hass, "44:67:55:00:00:77")
+    assert result["step_id"] == "bluetooth_confirm"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["reason"] == "not_on_account"
 
 
-async def test_bluetooth_cloud_failure_reported(hass: HomeAssistant, cloud: Any) -> None:
-    make_entry([G2]).add_to_hass(hass)
-    result = await _discover(hass, XD["mac"])
-    cloud.outcome = CloudAuthError()
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
-    assert result["reason"] == "invalid_auth"
-
-
-async def test_bluetooth_race_with_record_already_stored(hass: HomeAssistant) -> None:
-    """The record landed (e.g. by reconfigure) after the flow started."""
-    entry = make_entry([G2])
+@pytest.mark.parametrize("outcome, error", [
+    (CloudConnectionError(), "cannot_connect"),
+    (CloudKeyNotFound(), "unknown"),
+    (RuntimeError(), "unknown"),
+])
+async def test_bluetooth_cloud_down_can_be_retried(
+    hass: HomeAssistant, cloud: Any, outcome: Exception, error: str
+) -> None:
+    entry = _account([G2])
     entry.add_to_hass(hass)
+    cloud.outcome = outcome
+    # The automatic lookup failed, so the card shows instead.
+    result = await _discover(hass, XD["mac"])
+    assert result["step_id"] == "bluetooth_confirm"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": error}
+
+    cloud.outcome = [G2, XD]
+    with patch.object(hass.config_entries, "async_reload", return_value=True):
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "device_added"
+    assert [r["cloud_id"] for r in entry.data[CONF_DEVICES]] == ["g2", "xd"]
+
+
+@pytest.mark.parametrize("outcome, reason", [
+    (CloudAuthError(), "invalid_auth"),
+    ([], "no_devices"),
+])
+async def test_bluetooth_cloud_failure_a_retry_wont_fix(
+    hass: HomeAssistant, cloud: Any, outcome: Any, reason: str
+) -> None:
+    _account([G2]).add_to_hass(hass)
+    cloud.outcome = outcome
+    result = await _discover(hass, XD["mac"])
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == reason
+
+
+async def test_bluetooth_race_with_record_already_stored(
+    hass: HomeAssistant, cloud: Any
+) -> None:
+    """The record landed (e.g. by reconfigure) while the card was up."""
+    entry = _account([G2])
+    entry.add_to_hass(hass)
+    cloud.outcome = [G2]
     result = await _discover(hass, XD["mac"])
     # Same cloud_id already stored, but under a different (stale) address.
     hass.config_entries.async_update_entry(
         entry, data={**entry.data, CONF_DEVICES: [G2, {**XD, "mac": None}]}
     )
+    cloud.outcome = [G2, XD]
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {})
     assert result["reason"] == "already_configured"
 
