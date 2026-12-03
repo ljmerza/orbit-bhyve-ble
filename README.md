@@ -125,11 +125,12 @@ no devices can't set up, so delete the integration entry instead.
 Per discovered sprinkler device:
 
 - **Valve** per physical station (HT25 = 1, HT34A/HT34 = up to 4) — uses
-  `valve.open_valve` / `valve.close_valve`. Open/closed state is
-  **optimistic** (derived from the last command, not from a decoded
-  device status).
+  `valve.open_valve` / `valve.close_valve`. Gen2 and XD valves read their
+  real open/closed state on every poll. HT25 mesh valves follow command acks
+  and a wall clock timer unless **Mesh live status poll** is on.
 - **Battery (%)** sensor — live, BLE-sourced. Decoded from the device's
-  info-ack frame on every poll, no cloud round-trip after setup. The percent
+  info-ack frame each time Home Assistant connects to the timer (every poll on
+  Gen2 and XD), no cloud round-trip after setup. The percent
   is a linear voltage gauge whose discharge curve is chosen by the **Battery
   chemistry** selector below.
 - **Battery voltage (mV)** sensor — same source as the percent sensor;

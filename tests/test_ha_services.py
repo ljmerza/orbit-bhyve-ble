@@ -217,6 +217,18 @@ async def test_delete_program(hass: HomeAssistant, entry: Any) -> None:
     assert [c.args for c in delete.await_args_list] == [(3,), (3,)]
 
 
+async def test_delete_program_unconfirmed_raises(hass: HomeAssistant, entry: Any) -> None:
+    targets = [device_id(hass, entry, "xd"), device_id(hass, entry, "g2")]
+    with (
+        patch(f"{PB}.delete_program", AsyncMock(side_effect=[True, False])),
+        pytest.raises(HomeAssistantError) as exc,
+    ):
+        await call(hass, "delete_program", {"device_id": targets, "slot": "C"})
+    assert exc.value.translation_key == "program_not_confirmed"
+    assert exc.value.translation_placeholders is not None
+    assert exc.value.translation_placeholders["slot"] == "C"
+
+
 async def test_get_program(hass: HomeAssistant, entry: Any) -> None:
     xd = device_id(hass, entry, "xd")
     programs = {

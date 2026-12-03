@@ -341,11 +341,23 @@ async def _async_set_program(hass: HomeAssistant, call: ServiceCall) -> None:
 async def _async_delete_program(hass: HomeAssistant, call: ServiceCall) -> None:
     coords = _protobuf_coordinators_for_call(hass, call)
     slot = PROGRAM_SLOTS[call.data["slot"].upper()]
+    unconfirmed: list[str] = []
     for coord in coords:
         device = coord.device
         assert isinstance(device, BHyveProtobufDevice)
-        await async_ble_action(device.name, "delete_program", device.delete_program(slot))
+        ok = await async_ble_action(device.name, "delete_program", device.delete_program(slot))
         await coord.async_request_refresh()
+        if not ok:
+            unconfirmed.append(device.name)
+    if unconfirmed:
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="program_not_confirmed",
+            translation_placeholders={
+                "names": ", ".join(unconfirmed),
+                "slot": str(call.data["slot"]).upper(),
+            },
+        )
 
 
 async def _async_get_program(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
