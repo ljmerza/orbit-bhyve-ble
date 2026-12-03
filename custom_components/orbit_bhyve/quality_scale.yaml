@@ -1,0 +1,95 @@
+rules:
+  # Bronze
+  action-setup: done
+  appropriate-polling: done
+  brands: done
+  common-modules: done
+  config-flow: done
+  config-flow-test-coverage: done
+  dependency-transparency: done
+  docs-actions: done
+  docs-conditions:
+    status: exempt
+    comment: |
+      The integration doesn't provide any device conditions.
+  docs-high-level-description: done
+  docs-installation-instructions: done
+  docs-removal-instructions: done
+  docs-triggers:
+    status: exempt
+    comment: |
+      The integration doesn't provide any device triggers.
+  entity-event-setup: done
+  entity-unique-id: done
+  has-entity-name: done
+  runtime-data: done
+  test-before-configure: done
+  test-before-setup:
+    status: done
+    comment: |
+      Timers deep-sleep between polls, so setup doesn't wait on one. It raises
+      ConfigEntryError for an account with no devices and ConfigEntryNotReady
+      until a connectable Bluetooth adapter or proxy exists.
+  unique-config-entry: done
+
+  # Silver
+  action-exceptions: done
+  config-entry-unloading: done
+  docs-configuration-parameters: done
+  docs-installation-parameters: done
+  entity-unavailable:
+    status: done
+    comment: |
+      Device-state entities go unavailable after 3 consecutive poll timeouts.
+      Settings, the Sync button and the reachability diagnostics stay
+      available on purpose, because they're how a user finds out why.
+  integration-owner: done
+  log-when-unavailable: done
+  parallel-updates: done
+  reauthentication-flow: done
+  test-coverage: done
+
+  # Gold
+  devices: done
+  diagnostics: done
+  discovery:
+    status: done
+    comment: |
+      Bluetooth discovery on the B-Hyve service UUID. A discovered timer is
+      added to the account entry that owns it.
+  discovery-update-info:
+    status: exempt
+    comment: |
+      BLE devices are addressed by MAC and resolved through Home Assistant's
+      Bluetooth stack on every connect. There's no IP or host to update.
+  docs-data-update: done
+  docs-examples: done
+  docs-known-limitations: done
+  docs-supported-devices: done
+  docs-supported-functions: done
+  docs-troubleshooting: done
+  docs-use-cases: done
+  dynamic-devices:
+    status: done
+    comment: |
+      The cloud isn't polled, so a new timer comes in through its Bluetooth
+      discovery card, Reconfigure or refresh_devices. Either way it's added to
+      the running entry without a reload.
+  entity-category: done
+  entity-device-class: done
+  entity-disabled-by-default: done
+  entity-translations: done
+  exception-translations: done
+  icon-translations: done
+  reconfiguration-flow: done
+  repair-issues: done
+  stale-devices: done
+
+  # Platinum
+  async-dependency: done
+  inject-websession:
+    status: done
+    comment: |
+      The cloud client takes Home Assistant's shared aiohttp session. The
+      BLE side has no HTTP session to inject.
+  strict-typing: done
