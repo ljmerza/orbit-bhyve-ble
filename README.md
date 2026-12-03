@@ -242,6 +242,10 @@ it fails, for example when a timer doesn't confirm a write or a target isn't a
 B-Hyve device. `stop_all` still tries every timer before it reports the ones
 that didn't confirm.
 
+This changed after 2.9.2. Older versions logged these failures and carried on,
+so an automation step that relied on that now stops the automation. Add
+`continue_on_error: true` to the step if you want the old behavior.
+
 > **Watering programs are for non-Smart slots.** The device stores up to six
 > program slots; this integration reads and writes their schedules over BLE.
 > Slots are read back from the device's `#10` sync dump (a multi-frame reply
@@ -294,7 +298,8 @@ Settings → Devices & Services → Orbit B-Hyve BLE → ⋮ → **Reconfigure**
    remove it and its entities. This is deliberate: cloud discovery skips
    anything missing a `mesh_id`, so a partial response must not silently delete
    a working device
-4. Submitting updates the entry and reloads it
+4. Submitting applies the change to the running entry. Only a changed record
+   (a new network key or mesh ID) reloads it
 
 Two things worth knowing:
 
@@ -372,10 +377,15 @@ frames, which update the entities right away instead of waiting for the next
 poll.
 
 After 3 polls in a row time out, the timer's state entities (valve, watering,
-battery, flow and so on) go unavailable and the log says so once. They come
-back on the next poll that gets through, which is logged once too. The
+flow, status, programs and so on) go unavailable and the log says so once. They
+come back on the next poll that gets through, which is logged once too. The
 settings entities, **Connected**, **Sync** and the signal and timeout
 diagnostics stay available, because they're how you find out what's wrong.
+**Battery**, **Battery voltage**, **Firmware version** and **Last run water
+used** keep their last reading instead. A deep-sleeping timer only reports them
+on a connect, so the last value is still the best one there is. The HT25
+**Problem** sensor stays available too, because a timer stuck in its bootloader
+fails every poll and that's when it has to say so.
 
 The cloud isn't polled at all. Adding a timer to your B-Hyve account doesn't
 show up until you reconfigure, call `refresh_devices` or confirm its
@@ -424,7 +434,10 @@ automation:
         entity_id: binary_sensor.rain_sensor
         to: "on"
     actions:
+      # One timer out of range fails the step after the others have stopped.
+      # Keep going so the rest of the automation still runs.
       - action: orbit_bhyve.stop_all
+        continue_on_error: true
 ```
 
 Tell me when a timer's battery drops below 20%.

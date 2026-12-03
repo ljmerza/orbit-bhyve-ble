@@ -43,6 +43,10 @@ rules:
       Device-state entities go unavailable after 3 consecutive poll timeouts.
       Settings, the Sync button and the reachability diagnostics stay
       available on purpose, because they're how a user finds out why.
+      Battery, battery voltage, firmware version and last run water used keep
+      their last (restored) reading on purpose: a deep-sleeping timer only
+      reports them on a connect. The HT25 Problem sensor stays available so it
+      can report a timer stuck in its bootloader. The README says so.
   integration-owner: done
   log-when-unavailable: done
   parallel-updates: done
@@ -83,7 +87,14 @@ rules:
   icon-translations: done
   reconfiguration-flow: done
   repair-issues: done
-  stale-devices: done
+  stale-devices:
+    status: done
+    comment: |
+      A timer the cloud stops returning isn't removed automatically. Cloud
+      discovery can come back partial (it skips devices without a mesh_id), so
+      a missing device isn't proof it's gone. Removal is the user's call
+      through the device page's delete (async_remove_config_entry_device) or
+      by unchecking it in Reconfigure, and both drop the registry device.
 
   # Platinum
   async-dependency: done
@@ -92,4 +103,7 @@ rules:
     comment: |
       The cloud client takes Home Assistant's shared aiohttp session. The
       BLE side has no HTTP session to inject.
-  strict-typing: done
+  strict-typing:
+    status: done
+    comment: |
+      mypy --strict (mypy.ini) runs in CI against homeassistant 2026.10.4.
