@@ -13,8 +13,10 @@
 </p>
 
 **Local BLE control for Orbit B-Hyve hose-tap and XD timers.** Cloud is
-contacted only at setup to discover devices and fetch network keys. After
-setup, every command and state poll is BLE-only — your timers keep working
+contacted at setup to discover devices and fetch network keys. It's also
+contacted when Home Assistant hears a B-Hyve timer that isn't set up yet, to
+see if it's on your account. Those lookups share one call per account for 5
+minutes. Every command and state poll is BLE-only — your timers keep working
 when the WAN goes down.
 
 ## Supported hardware
@@ -57,7 +59,8 @@ Setup asks for two things and then a device picker.
 
 - `Email` and `Password` are your B-Hyve app login. They're sent to the Orbit
   cloud at setup and again only when you reconfigure, call
-  `orbit_bhyve.refresh_devices` or recover a timer's firmware. The password is
+  `orbit_bhyve.refresh_devices`, recover a timer's firmware, or when Home
+  Assistant hears a B-Hyve timer that isn't set up yet. The password is
   stored in the config entry so those can run without asking again
 - `Devices to add` lists every timer on the account. Each checked one gets a
   device in Home Assistant. Hubs aren't listed because they don't water
@@ -252,6 +255,10 @@ Manual, no background polling. For a UI equivalent with a device picker, use
 - `config_entry_id` (optional): the B-Hyve account entry, or a list of them,
   to refresh. Omit it to refresh every account
 
+The action fails with an error, and changes nothing, if Orbit rejects the saved
+password (it also opens a re-authenticate card), the cloud can't be reached or
+times out, or the cloud doesn't hand back the network keys for the account.
+
 ### `orbit_bhyve.get_program`
 
 Reads back the stored programs of a protobuf-family valve (HT34A / HT34 /
@@ -377,7 +384,9 @@ keyed on your email, so the flow aborts with "already configured".
 Settings → Devices & Services → Orbit B-Hyve BLE → ⋮ → **Reconfigure**:
 
 1. Re-runs cloud discovery with the saved credentials. You're only prompted for
-   a password if Orbit rejects them
+   a password if Orbit rejects them. If the cloud can't be reached, fails in
+   some other way or lists no devices, the form says so and **Submit** tries
+   again. Nothing changes until it works
 2. Re-shows the device picker. **New devices are pre-checked**; devices you
    excluded before stay unchecked
 3. Devices the cloud no longer returns are labelled *"no longer on the Orbit
@@ -433,7 +442,8 @@ Thanks to @CoderBananna for working this out in
 ## How it works
 
 1. **Setup**: log into Orbit cloud at setup — and again only when you
-   reconfigure or call `refresh_devices` → fetch device list → fetch one AES
+   reconfigure, call `refresh_devices` or Home Assistant hears a timer that
+   isn't set up yet → fetch device list → fetch one AES
    network key per mesh → cache everything in the config entry
 2. **Per command**: the integration's pooled BLE connection (one per device)
    does an AES handshake, runs the model-specific init sequence on first

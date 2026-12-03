@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "B-Hyve account",
-        "description": "Sign in with your Orbit B-Hyve cloud account. The integration uses cloud only at setup time to fetch device IDs and network keys, then talks to each timer over BLE — no cloud round trip after setup.",
+        "description": "Sign in with your Orbit B-Hyve cloud account. The integration uses the cloud to fetch device IDs and network keys: at setup, when you reconfigure or refresh, and when Home Assistant hears a B-Hyve timer that isn't set up yet. Every command and state poll goes to the timer over BLE.",
         "data": {
           "email": "Email",
           "password": "Password"

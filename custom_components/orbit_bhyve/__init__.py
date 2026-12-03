@@ -2,8 +2,11 @@
 
 Discovers all devices on an Orbit account, instantiates a per-device class
 based on hardware/firmware, and creates entity platforms. Cloud is touched
-only at setup time and on a user-triggered refresh (the refresh_devices service,
-the reconfigure flow or a confirmed Bluetooth discovery); runtime is BLE-only.
+at setup time, on a user-triggered refresh (the refresh_devices service, the
+reconfigure flow or a confirmed Bluetooth discovery), and when Bluetooth
+discovery hears a B-Hyve advertiser that isn't configured (lookups share one
+cloud call per account for 5 minutes, see config_flow). Commands and state
+polls are BLE-only.
 """
 from __future__ import annotations
 
