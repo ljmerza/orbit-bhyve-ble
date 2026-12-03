@@ -15,7 +15,7 @@ from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, Device
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
-from .coordinator import BHyveDeviceCoordinator, device_reachable
+from .coordinator import BHyveDeviceCoordinator
 from .connection import BleHandshakeError, BleNotConnectable
 from .devices import DeviceState
 
@@ -49,10 +49,11 @@ class BHyveEntity(CoordinatorEntity[BHyveDeviceCoordinator]):
     """One entity of one B-Hyve device."""
 
     _attr_has_entity_name = True
-    # Entities mirroring device state go unavailable while the timer can't be
-    # reached (see coordinator.UNREACHABLE_AFTER_TIMEOUTS). HA-side settings and
-    # the reachability diagnostics themselves turn this off: they stay
-    # meaningful exactly when the device isn't answering.
+    # Entities mirroring device state are unavailable until the timer has been
+    # reached since setup and go unavailable again while it can't be reached
+    # (see BHyveDeviceCoordinator.device_available). HA-side settings and the
+    # reachability diagnostics themselves turn this off: they stay meaningful
+    # exactly when the device isn't answering.
     _tracks_reachability = True
 
     def __init__(self, coordinator: BHyveDeviceCoordinator, unique_id_suffix: str) -> None:
@@ -85,4 +86,4 @@ class BHyveEntity(CoordinatorEntity[BHyveDeviceCoordinator]):
             return False
         if not self._tracks_reachability:
             return True
-        return device_reachable(self.coordinator.device.state)
+        return self.coordinator.device_available

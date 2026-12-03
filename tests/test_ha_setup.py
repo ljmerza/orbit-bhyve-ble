@@ -273,20 +273,23 @@ async def test_unreachable_device_entities_go_unavailable(
     await coord.async_refresh()
     await hass.async_block_till_done()
     assert hass.states.get("valve.valve_g2_zone").state == "unavailable"
+    # Device data follows too, battery included.
+    assert hass.states.get("sensor.valve_g2_battery").state == "unavailable"
+    assert hass.states.get("sensor.valve_g2_firmware_version").state == "unavailable"
     # HA-side settings and the reachability diagnostics stay readable.
     assert hass.states.get("binary_sensor.valve_g2_connected").state != "unavailable"
     assert hass.states.get("number.valve_g2_watering_duration").state != "unavailable"
     assert hass.states.get("button.valve_g2_sync").state != "unavailable"
-    assert caplog.text.count("is unreachable over Bluetooth") == 1
+    assert caplog.text.count("is unavailable: 3 tries in a row failed") == 1
     await coord.async_refresh()
-    assert caplog.text.count("is unreachable over Bluetooth") == 1
+    assert caplog.text.count("is unavailable") == 1
 
     coord.device.state.consecutive_timeouts = 0
     await coord.async_refresh()
     await hass.async_block_till_done()
     assert hass.states.get("valve.valve_g2_zone").state != "unavailable"
-    assert "is reachable again" in caplog.text
-
+    assert hass.states.get("sensor.valve_g2_battery").state != "unavailable"
+    assert caplog.text.count("is available again") == 1
 
 async def test_poll_failure_marks_update_failed(hass: HomeAssistant) -> None:
     entry = make_entry([G2])

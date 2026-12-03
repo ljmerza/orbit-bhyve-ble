@@ -146,11 +146,12 @@ class _BHyveDeviceSensorBase(BHyveEntity, SensorEntity):
 
 
 class _RestoreLastValueSensor(_BHyveDeviceSensorBase, RestoreSensor):
-    """Restores its last LIVE reading across a restart, so it shows the last real
-    value instead of blipping to `unavailable` until the first poll. Right for
-    slow-moving battery state (last-known is the sensible default) — and, since we
-    no longer seed battery from the cloud, this is what fills the startup gap. A
-    live device value always wins; `self._restored_value` is only the fallback."""
+    """Restores its last LIVE reading across a restart. Like every device-state
+    entity it's unavailable until the timer has been reached since setup, so
+    the restored value only shows after that, when a reach didn't carry this
+    reading (a protobuf status without the battery block, a mesh connect
+    without the last-run reply). A live device value always wins;
+    `self._restored_value` is only the fallback."""
 
     def __init__(self, coordinator: BHyveDeviceCoordinator, key: str) -> None:
         super().__init__(coordinator, key)
@@ -165,7 +166,6 @@ class _RestoreLastValueSensor(_BHyveDeviceSensorBase, RestoreSensor):
 
 class BHyveBatterySensor(_RestoreLastValueSensor):
     _attr_translation_key = "battery"
-    _tracks_reachability = False
     _attr_device_class = SensorDeviceClass.BATTERY
     _attr_native_unit_of_measurement = PERCENTAGE
     _attr_state_class = SensorStateClass.MEASUREMENT
@@ -184,7 +184,6 @@ class BHyveBatterySensor(_RestoreLastValueSensor):
 
 class BHyveBatteryVoltageSensor(_RestoreLastValueSensor):
     _attr_translation_key = "battery_voltage"
-    _tracks_reachability = False
     _attr_device_class = SensorDeviceClass.VOLTAGE
     _attr_native_unit_of_measurement = UnitOfElectricPotential.MILLIVOLT
     _attr_state_class = SensorStateClass.MEASUREMENT
@@ -618,7 +617,6 @@ class BHyveMeshFirmwareSensor(_RestoreLastValueSensor):
     Hardware version, device type and station count ride along."""
 
     _attr_translation_key = "firmware_version"
-    _tracks_reachability = False
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
@@ -655,7 +653,6 @@ class BHyveLastRunWaterSensor(_RestoreLastValueSensor):
     calibration. No state class: one value per run, not a meter."""
 
     _attr_translation_key = "last_run_water_used"
-    _tracks_reachability = False
     _attr_device_class = SensorDeviceClass.WATER
     _attr_native_unit_of_measurement = UnitOfVolume.LITERS
     _attr_suggested_display_precision = 2
@@ -696,7 +693,6 @@ class BHyveFirmwareVersionSensor(_BHyveDeviceSensorBase):
     `unknown` until the first reply. Not hardware-verified (app schema)."""
 
     _attr_translation_key = "firmware_version"
-    _tracks_reachability = False
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:

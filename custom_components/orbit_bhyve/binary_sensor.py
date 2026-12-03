@@ -19,7 +19,6 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .coordinator import BHyveConfigEntry, BHyveDeviceCoordinator
-from .devices import BHyveHubDevice
 from .devices.base import FaultStatus
 from .devices.protobuf import BHyveProtobufDevice
 from .entity import BHyveEntity
@@ -38,8 +37,6 @@ async def async_setup_entry(
     def _add(coordinators: list[BHyveDeviceCoordinator]) -> None:
         entities: list[BinarySensorEntity] = []
         for coord in coordinators:
-            if isinstance(coord.device, BHyveHubDevice):
-                continue
             if coord.device.connection is None:
                 continue
             entities.append(BHyveConnectedBinarySensor(coord))
@@ -165,6 +162,16 @@ class BHyveBootloaderProblemBinarySensor(_BHyveBinarySensorBase):
 
     def __init__(self, coordinator: BHyveDeviceCoordinator) -> None:
         super().__init__(coordinator, "problem")
+
+    @property
+    def available(self) -> bool:
+        # Not tied to device_available, so a stuck timer can read "on". But
+        # before anything has been heard from it there's nothing to report.
+        if not super().available:
+            return False
+        return self._in_bootloader or (
+            self.coordinator.device.state.last_successful_poll is not None
+        )
 
     @property
     def _faults(self) -> FaultStatus | None:

@@ -180,27 +180,56 @@ def test_refresh_state_active_poll_gating():
 
     dev._connect_refresh = fake_connect_refresh  # type: ignore[method-assign]
 
-    # Option off (default): passive poll, no connect.
+    # Never reached since setup: the first idle poll connects once, even with
+    # the option off, to read the current state.
     asyncio.run(dev.refresh_state())
-    assert calls == []
+    assert calls == [1]
+
+    # Option off (default) and the last reach succeeded: passive, no connect.
+    dev.state.last_successful_poll = datetime.now(timezone.utc) - timedelta(minutes=5)
+    asyncio.run(dev.refresh_state())
+    assert calls == [1]
 
     # Option on + idle: connects.
     dev.active_status_poll = True
     asyncio.run(dev.refresh_state())
-    assert calls == [1]
+    assert calls == [1, 1]
 
     # Option on + watering: never connects mid-run.
     dev.state.is_watering = True
     asyncio.run(dev.refresh_state())
-    assert calls == [1]
+    assert calls == [1, 1]
 
     # Option on + idle but reached moments ago (Sync/actuation): skipped.
     dev.state.is_watering = False
     dev.state.last_successful_poll = datetime.now(timezone.utc)
     asyncio.run(dev.refresh_state())
-    assert calls == [1]
+    assert calls == [1, 1]
 
     # Stale last reach -> connects again.
     dev.state.last_successful_poll = datetime.now(timezone.utc) - timedelta(seconds=60)
     asyncio.run(dev.refresh_state())
-    assert calls == [1, 1]
+    assert calls == [1, 1, 1]
+
+    # Option off but the last reach failed: retried on the idle poll so the
+    # timer comes back on its own.
+    dev.active_status_poll = False
+    dev.state.consecutive_timeouts = 1
+    asyncio.run(dev.refresh_state())
+    assert calls == [1, 1, 1, 1]
+
+
+def test_refresh_state_counts_unreachable_connects():
+    """Out of range or stuck in the bootloader: a failed reach, not an error."""
+    from orbit_bhyve.connection import BleBootloaderMode, BleNotConnectable
+
+    dev = _dev()
+    for exc in (BleNotConnectable("gone"), BleBootloaderMode("stuck")):
+
+        async def boom(exc=exc):
+            raise exc
+
+        dev._connect_refresh = boom  # type: ignore[method-assign]
+        asyncio.run(dev.refresh_state())
+    assert dev.state.consecutive_timeouts == 2
+    assert dev.state.last_successful_poll is None

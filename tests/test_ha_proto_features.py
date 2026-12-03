@@ -70,7 +70,7 @@ def _write_coord(device, ok: bool, calls: list):
         calls.append(("refresh",))
 
     coord = SimpleNamespace(
-        device=device, data=None, last_update_success=True,
+        device=device, data=None, last_update_success=True, device_available=True,
         async_request_refresh=async_request_refresh,
     )
     coord.async_confirm_write = partial(BHyveDeviceCoordinator.async_confirm_write, coord)
@@ -159,7 +159,9 @@ def test_skip_zone_button_available_only_while_watering():
     from orbit_bhyve.button import BHyveSkipZoneButton
 
     device = _device(is_watering=False)
-    coord = SimpleNamespace(device=device, data=None, last_update_success=True)
+    coord = SimpleNamespace(
+        device=device, data=None, last_update_success=True, device_available=True
+    )
     button = BHyveSkipZoneButton(coord)
     assert button.available is False
     device.state.is_watering = True

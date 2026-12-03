@@ -19,7 +19,6 @@ from orbit_bhyve.devices import (
     BHyveHT25Fw0085Device,
     BHyveHT25G2Device,
     BHyveHT34ADevice,
-    BHyveHubDevice,
     UnsupportedModel,
     resolve_device_class,
 )
@@ -33,7 +32,6 @@ from orbit_bhyve.devices.protobuf import BHyveProtobufDevice
 @pytest.mark.parametrize(
     "hardware,firmware,type_,expected",
     [
-        ("", "", "bridge", BHyveHubDevice),               # hub wins on type
         ("HT34A-0001", "0107", "", BHyveHT34ADevice),     # XD 4-port
         ("HT31-0001", "0058", "", BHyveHT34ADevice),      # 1-port Smart Hose Tap (XD protobuf)
         ("HT25G2-0001", "0111", "", BHyveHT25G2Device),   # Gen2 by suffix
@@ -1121,7 +1119,11 @@ def test_mesh_passive_poll_does_not_clobber_connected():
     # so pinned the Connected sensor off right after a successful reach.
     dev = object.__new__(BHyveHT25Device)
     dev.mac = "44:67:55:52:94:A1"
-    dev.state = DeviceState(is_connected=True)
+    # Reached before and the last reach succeeded: the poll stays passive.
+    dev.state = DeviceState(
+        is_connected=True,
+        last_successful_poll=datetime.now(timezone.utc) - timedelta(minutes=5),
+    )
 
     class _DownConn:
         @property

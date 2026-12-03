@@ -30,7 +30,7 @@ from .mesh import (
     parse_last_water_cycle,
     run_mode_body,
 )
-from ..connection import BHyveBleConnection
+from ..connection import BHyveBleConnection, BleHandshakeError, BleNotConnectable
 from .base import BHyveBleDeviceBase, DeviceState, ha_local_now
 
 _LOGGER = logging.getLogger(__name__)
@@ -399,29 +399,43 @@ class BHyveHT25Device(BHyveBleDeviceBase):
         return notifs
 
     async def refresh_state(self) -> DeviceState:
-        """Poll. Default (option off): passive — return the last-known state
-        without opening BLE. Connectivity is event-driven (stamped by
-        _mark_reached on each actual connect: Sync / start / stop), so the
-        passive poll deliberately does NOT touch state.is_connected — reading
-        the torn-down live socket would pin the Connected sensor off.
-        is_watering is driven by the device's START/STOP ack
-        (_observe_plaintext) and the coordinator's wall-clock auto-close.
+        """Poll. Passive by default: return the last-known state without
+        opening BLE. Connectivity is event-driven (stamped by _mark_reached on
+        each actual connect: Sync / start / stop), so the passive poll
+        deliberately does NOT touch state.is_connected — reading the torn-down
+        live socket would pin the Connected sensor off. is_watering is driven
+        by the device's START/STOP ack (_observe_plaintext) and the
+        coordinator's wall-clock auto-close.
 
-        With the "Mesh live status poll" option on (active_status_poll), an
-        IDLE poll instead forces a connect: the init's STATUS (seq 0x02) and
-        INFO (seq 0x03) replies refresh watering state, countdown and battery
-        via _observe_plaintext — so app/hub/schedule runs surface within one
-        idle tick. Never while watering: at the watering cadence a connect per
-        tick would hammer the AA cells and race actuations, and the STATUS
-        countdown + wall clock already track an active run."""
-        if self.active_status_poll and not self.state.is_watering:
-            recent = self.state.last_successful_poll
-            # Skip if something else (Sync button, an actuation) reached the
-            # device moments ago — no point paying for a second connect.
-            if recent is None or (
-                datetime.now(timezone.utc) - recent
-            ).total_seconds() > 10:
+        An IDLE poll connects instead when:
+          * the timer hasn't been reached since setup. That one connect reads
+            its current watering state and battery, and until it succeeds the
+            entities stay unavailable rather than showing a made-up idle state;
+          * the last reach failed, so a timer that went unavailable comes back
+            on its own once it answers again;
+          * the "Mesh live status poll" option (active_status_poll) is on.
+        The connect's init STATUS (seq 0x02) and INFO (seq 0x03) replies
+        refresh watering state, countdown and battery via _observe_plaintext.
+        Never while watering: at the watering cadence a connect per tick would
+        hammer the AA cells and race actuations, and the STATUS countdown +
+        wall clock already track an active run."""
+        if self.state.is_watering:
+            return self.state
+        recent = self.state.last_successful_poll
+        if recent is not None and not (
+            self.state.consecutive_timeouts or self.active_status_poll
+        ):
+            return self.state
+        # Skip if something else (Sync button, an actuation) reached the
+        # device moments ago — no point paying for a second connect.
+        if recent is None or (datetime.now(timezone.utc) - recent).total_seconds() > 10:
+            try:
                 await self._connect_refresh()
+            except (BleNotConnectable, BleHandshakeError) as err:
+                # Out of range or stuck in its bootloader. Count it like any
+                # other failed reach; the coordinator logs the way down once.
+                _LOGGER.debug("%s: status refresh connect failed: %s", self.mac, err)
+                self._mark_unreachable()
         return self.state
 
     async def _connect_refresh(self) -> None:
@@ -437,7 +451,7 @@ class BHyveHT25Device(BHyveBleDeviceBase):
                 await self.connection.disconnect()
                 await self.connection.ensure_connected()
             except (BleakError, asyncio.TimeoutError, OSError) as err:
-                _LOGGER.warning("%s: status refresh connect failed: %s", self.mac, err)
+                _LOGGER.debug("%s: status refresh connect failed: %s", self.mac, err)
                 self._mark_unreachable()
             else:
                 self._mark_reached()  # connect + init succeeded → device reached

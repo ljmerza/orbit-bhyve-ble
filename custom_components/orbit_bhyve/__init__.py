@@ -122,8 +122,10 @@ def _add_devices(
         if coord is None:
             continue
         # Don't await first refresh — many BHyve timers deep-sleep and would
-        # block setup while we wait for them. Coordinators self-update.
+        # block setup while we wait for them. Coordinators self-update, and
+        # the entities stay unavailable until the first reach succeeds.
         runtime.coordinators[record["cloud_id"]] = coord
+        coord.async_start_presence_tracking()
         added.append(coord)
     return added
 

@@ -42,9 +42,13 @@ else:
         enable_custom_integrations: None, enable_bluetooth: None
     ) -> Generator[None]:
         """Custom integrations on, bluetooth set up with one connectable
-        scanner, and no real BLE: polls return the device's current state."""
+        scanner, and no real BLE: polls return the device's current state. The
+        first poll counts as the first reach, so entities come up available
+        the way they do once a real timer answers."""
 
         async def _no_ble_poll(self):  # type: ignore[no-untyped-def]
+            if self.state.last_successful_poll is None:
+                self._mark_reached()
             return self.state
 
         with (

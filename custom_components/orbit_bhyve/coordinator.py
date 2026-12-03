@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import inspect
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
@@ -23,12 +24,27 @@ from .devices import BHyveBleDeviceBase, BHyveHT25Device, DeviceState
 from .devices.protobuf import BHyveProtobufDevice
 from .repairs import async_sync_bootloader_issue
 
+if TYPE_CHECKING:
+    # Type-only: importing the bluetooth component pulls in usb/pyserial.
+    from homeassistant.components.bluetooth import (
+        BluetoothChange,
+        BluetoothServiceInfoBleak,
+    )
+
 _LOGGER = logging.getLogger(__name__)
 
 # Device-state entities read `unavailable` once this many BLE reaches in a row
 # have failed. One miss is normal for a deep-sleeping AA timer on a marginal
 # proxy link, so a single failed poll still keeps the last-known state.
 UNREACHABLE_AFTER_TIMEOUTS = 3
+
+# Until a timer has been reached once since setup, an advertisement from it
+# retries the poll that failed, waiting at least this long after the first
+# failure and twice as long after each one after that, up to the idle poll
+# interval. At boot the first poll often runs before any adapter or proxy has
+# heard the timer, and without this it would sit unavailable for a whole idle
+# interval (15 min by default).
+FIRST_CONTACT_RETRY_SEC = 60
 
 # UpdateFailed only takes translation kwargs from HA 2024.12 on; hacs.json still
 # declares 2024.6, where it is a plain Exception.
@@ -53,8 +69,12 @@ def _update_failed(name: str, err: Exception) -> UpdateFailed:
 
 
 def device_reachable(state: DeviceState) -> bool:
-    """False once the last UNREACHABLE_AFTER_TIMEOUTS reaches all failed."""
-    return state.consecutive_timeouts < UNREACHABLE_AFTER_TIMEOUTS
+    """False until the device has been reached once since setup, and once the
+    last UNREACHABLE_AFTER_TIMEOUTS reaches all failed."""
+    return (
+        state.last_successful_poll is not None
+        and state.consecutive_timeouts < UNREACHABLE_AFTER_TIMEOUTS
+    )
 
 
 NewDevicesCallback = Callable[[list["BHyveDeviceCoordinator"]], None]
@@ -87,8 +107,6 @@ class EntryRuntime:
     @callback
     def async_announce(self, coordinators: list[BHyveDeviceCoordinator]) -> None:
         """Hand newly-added devices to every platform."""
-        if not coordinators:
-            return
         for add_devices in self._platform_callbacks:
             add_devices(coordinators)
 
@@ -123,6 +141,20 @@ class BHyveDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
         # Logged once on the way down and once on the way back
         # (log-when-unavailable); see _track_reachability.
         self._unreachable_logged = False
+        # Whether Home Assistant's Bluetooth stack currently hears the timer.
+        # Set by its advertisements (or a successful reach) and cleared when
+        # the stack declares it gone, exactly like core's passive Bluetooth
+        # coordinators. See async_start_presence_tracking.
+        self.advertising = False
+        self._last_reach: datetime | None = None
+        self._unsub_presence: list[CALLBACK_TYPE] = []
+        # First-contact retries, see FIRST_CONTACT_RETRY_SEC.
+        self._last_attempt: float | None = None
+        self._failed_first_attempts = 0
+        # No availability logging before the first poll has had its go, or
+        # every timer would log "unavailable" at each startup.
+        self._polled = False
+        self._entry = entry
         # The entry is passed explicitly, not left to the current_entry
         # ContextVar: a device added later by the update listener (reconfigure,
         # refresh_devices, Bluetooth discovery) is built where that isn't set,
@@ -171,18 +203,116 @@ class BHyveDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
                 translation_placeholders={"name": self.device.name, "action": action},
             )
 
+    @property
+    def device_available(self) -> bool:
+        """Whether entities mirroring device state are available.
+
+        The timer has to have been reached since setup (a restored or default
+        state isn't the device's), its last UNREACHABLE_AFTER_TIMEOUTS reaches
+        mustn't all have failed, and Home Assistant's Bluetooth stack has to
+        still hear it. That last part is what core's passive Bluetooth
+        integrations go by: a deep-sleeping timer keeps advertising, so a
+        quiet poll interval doesn't make it flap, but one that's gone (dead
+        batteries, out of range) goes unavailable once the stack gives up on
+        its advertisements.
+        """
+        return self.advertising and device_reachable(self.device.state)
+
+    @callback
+    def async_start_presence_tracking(self) -> None:
+        """Follow the timer's advertisements (see device_available)."""
+        if self._unsub_presence or not self.device.mac:
+            return
+        # Function-local like connection._open: the bluetooth component drags
+        # in usb/pyserial at import time.
+        from homeassistant.components import bluetooth  # noqa: PLC0415
+
+        self._unsub_presence = [
+            bluetooth.async_register_callback(
+                self.hass,
+                self._async_on_advertisement,
+                {"address": self.device.mac, "connectable": True},
+                bluetooth.BluetoothScanningMode.PASSIVE,
+            ),
+            bluetooth.async_track_unavailable(
+                self.hass, self._async_on_unavailable, self.device.mac, connectable=True
+            ),
+        ]
+
+    @callback
+    def _async_stop_presence_tracking(self) -> None:
+        for unsub in self._unsub_presence:
+            unsub()
+        self._unsub_presence = []
+
+    async def async_shutdown(self) -> None:
+        self._async_stop_presence_tracking()
+        await super().async_shutdown()
+
+    @callback
+    def _async_on_advertisement(
+        self, service_info: BluetoothServiceInfoBleak, change: BluetoothChange
+    ) -> None:
+        if not self.advertising:
+            self.advertising = True
+            self._async_presence_changed()
+        self._async_maybe_retry_first_contact()
+
+    @callback
+    def _async_on_unavailable(self, service_info: BluetoothServiceInfoBleak) -> None:
+        self.advertising = False
+        self._async_presence_changed()
+
+    @callback
+    def _async_presence_changed(self) -> None:
+        self._track_reachability()
+        self.async_update_listeners()
+
+    @callback
+    def _async_maybe_retry_first_contact(self) -> None:
+        """Retry a failed first poll now that the timer is heard again."""
+        if (
+            self.device.state.last_successful_poll is not None
+            or self._last_attempt is None
+            or not self._failed_first_attempts
+        ):
+            return
+        backoff = min(
+            FIRST_CONTACT_RETRY_SEC * 2 ** (self._failed_first_attempts - 1),
+            max(self.poll_idle, FIRST_CONTACT_RETRY_SEC),
+        )
+        if time.monotonic() - self._last_attempt < backoff:
+            return
+        # Stamped here too, so the advertisements that arrive before the
+        # poll starts don't queue more of them.
+        self._last_attempt = time.monotonic()
+        self._entry.async_create_background_task(
+            self.hass,
+            self.async_request_refresh(),
+            f"orbit_bhyve first contact {self.device.name}",
+        )
+
     def _track_reachability(self) -> None:
-        if not device_reachable(self.device.state):
+        if not self._polled:
+            return
+        if not self.device_available:
             if not self._unreachable_logged:
+                state = self.device.state
+                if state.last_successful_poll is None:
+                    reason = "it hasn't answered since Home Assistant started"
+                elif not self.advertising:
+                    reason = "Home Assistant's Bluetooth no longer hears it"
+                else:
+                    reason = f"{state.consecutive_timeouts} tries in a row failed"
                 _LOGGER.info(
-                    "%s (%s) is unreachable over Bluetooth after %d tries",
+                    "%s (%s) is unavailable: %s",
                     self.device.name,
                     self.device.mac,
-                    self.device.state.consecutive_timeouts,
+                    reason,
                 )
                 self._unreachable_logged = True
         elif self._unreachable_logged:
-            _LOGGER.info("%s (%s) is reachable again", self.device.name, self.device.mac)
+            _LOGGER.info("%s (%s) is available again", self.device.name, self.device.mac)
             self._unreachable_logged = False
 
     def _handle_device_state_change(self) -> None:
@@ -192,10 +322,21 @@ class BHyveDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
         self.hass.add_job(self.async_request_refresh)
 
     async def _async_update_data(self) -> DeviceState:
+        self._last_attempt = time.monotonic()
+        self._polled = True
         try:
             state = await self.device.refresh_state()
         except Exception as err:
+            if self.device.state.last_successful_poll is None:
+                self._failed_first_attempts += 1
             raise _update_failed(self.device.name, err) from err
+        if state.last_successful_poll is None:
+            self._failed_first_attempts += 1
+        elif state.last_successful_poll != self._last_reach:
+            # Reached (by this poll, an actuation or Sync): it's there, whether
+            # or not an advertisement has come through yet.
+            self._last_reach = state.last_successful_poll
+            self.advertising = True
         self._track_reachability()
         async_sync_bootloader_issue(self.hass, self.device)
         # The device's own timer auto-closes the valve after the duration we
@@ -250,7 +391,7 @@ class BHyveDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
 def loaded_entries(hass: HomeAssistant) -> list[BHyveConfigEntry]:
     """Every orbit_bhyve entry whose runtime_data is set up."""
     return [
-        entry
+        cast(BHyveConfigEntry, entry)
         for entry in hass.config_entries.async_entries(DOMAIN)
         if entry.state is ConfigEntryState.LOADED
     ]
