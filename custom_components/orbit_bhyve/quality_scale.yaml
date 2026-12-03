@@ -27,9 +27,15 @@ rules:
   test-before-setup:
     status: done
     comment: |
-      Timers deep-sleep between polls, so setup doesn't wait on one. It raises
-      ConfigEntryError for an account with no devices and ConfigEntryNotReady
-      until a connectable Bluetooth adapter or proxy exists.
+      Timers deep-sleep between polls, so setup continues without waiting on
+      one, like the rule's "continue setup" option. Their state entities are
+      unavailable until each timer has been reached once since setup (a
+      restored or default state doesn't count), and that first reach reads the
+      current state: HT25 mesh timers connect once for it even with their
+      polls passive, and an advertisement retries a failed first poll. Setup
+      raises ConfigEntryError for an account with no devices and
+      ConfigEntryNotReady until a connectable Bluetooth adapter or proxy
+      exists.
   unique-config-entry: done
 
   # Silver
@@ -40,13 +46,17 @@ rules:
   entity-unavailable:
     status: done
     comment: |
-      Device-state entities go unavailable after 3 consecutive poll timeouts.
-      Settings, the Sync button and the reachability diagnostics stay
-      available on purpose, because they're how a user finds out why.
-      Battery, battery voltage, firmware version and last run water used keep
-      their last (restored) reading on purpose: a deep-sleeping timer only
-      reports them on a connect. The HT25 Problem sensor stays available so it
-      can report a timer stuck in its bootloader. The README says so.
+      Every entity showing device data (battery and firmware included) goes
+      unavailable when 3 reaches in a row fail, or when Home Assistant's
+      Bluetooth stack stops hearing the timer advertise
+      (bluetooth.async_track_unavailable, as core's passive Bluetooth
+      coordinators do), and is available again on the next contact. A
+      deep-sleeping timer keeps advertising, so this doesn't flap. HT25 mesh
+      timers retry a connect on each idle poll after a failed reach. HA-side
+      settings, the Sync button and the reachability diagnostics stay
+      available, because they're how a user finds out why. The HT25 Problem
+      sensor stays available once the timer has been heard from, so it can
+      report a timer stuck in its bootloader.
   integration-owner: done
   log-when-unavailable: done
   parallel-updates: done
@@ -76,9 +86,13 @@ rules:
   dynamic-devices:
     status: done
     comment: |
-      The cloud isn't polled, so a new timer comes in through its Bluetooth
-      discovery card, Reconfigure or refresh_devices. Either way it's added to
-      the running entry without a reload.
+      A timer added to the B-Hyve account is added to the running entry, with
+      no confirm step and no reload, as soon as Home Assistant hears it
+      advertise: Bluetooth discovery looks the address up on the saved
+      accounts (one shared cloud call per account) and adds it if it's there.
+      Timers the user removed stay removed (an entry from before removals
+      were recorded asks with the confirm card instead). Reconfigure and
+      refresh_devices still cover a timer that's out of range.
   entity-category: done
   entity-device-class: done
   entity-disabled-by-default: done

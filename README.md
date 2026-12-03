@@ -69,14 +69,26 @@ skip it on day one.
 ## Bluetooth discovery
 
 Home Assistant's Bluetooth integration watches for anything advertising the
-B-Hyve service and shows a **Discovered** card for it. If you haven't added
-your account yet, confirming the card takes you into the normal sign in. If you
-have, confirming looks the timer up on your saved account and adds just that
-timer to it, with no reload and no other device touched.
+B-Hyve service. If you haven't added your account yet, it shows a
+**Discovered** card, and confirming it takes you into the normal sign in.
 
-B-Hyve hubs and your neighbor's timers advertise the same service, so you may
-see cards for those too. Confirming one that isn't on your account stops with
-"isn't on any B-Hyve account", and **Ignore** hides it for good.
+If you have, the timer is looked up on your saved account first. One that's on
+it is added straight away, with no card to confirm, no reload and no other
+device touched. So a timer you add in the B-Hyve app shows up in Home Assistant
+on its own once it's in range. A timer you removed from Home Assistant (from
+its device page or by unchecking it in **Reconfigure**) isn't added back this
+way. Use **Reconfigure** for that. An account set up with an older version
+of this integration never recorded which timers you left out, so it shows the
+card instead until you run **Reconfigure** once.
+
+Anything else still gets a **Discovered** card: B-Hyve hubs and your
+neighbor's timers advertise the same service, and so does a timer that wasn't
+on your account yet when Home Assistant first heard it. Confirming the card
+looks it up again, so confirm it after adding the timer in the B-Hyve app. One
+that isn't on your account stops with "isn't on any B-Hyve account", and
+**Ignore** hides it for good. If the Orbit cloud can't be reached, the card
+says so and you can confirm again later. All the lookups Home Assistant makes
+when it starts share one cloud call per account.
 
 ## Removal
 
@@ -138,7 +150,8 @@ Per discovered sprinkler device:
   reading on demand without waiting for the next poll.
 - **Mesh live status** (HT25, opt-in option) — by default mesh timers are
   polled passively (state comes from command acks + a wall-clock timer, to
-  spare the AA batteries). Turning on **Mesh live status poll** makes each
+  spare the AA batteries), apart from one connect after Home Assistant starts
+  and retries after a failed connect. Turning on **Mesh live status poll** makes each
   idle poll connect and read the device's real watering state, countdown
   and battery — so runs started from the B-Hyve app or a hub schedule show
   up in HA within one poll. Costs roughly 96 BLE connects/day at the
@@ -213,29 +226,101 @@ registry.
 
 ## Services
 
-- `orbit_bhyve.start_watering` — `entity_id` + optional `duration` (sec)
-- `orbit_bhyve.stop_all` — stop everything on the targeted device
-- `orbit_bhyve.refresh_devices` — re-query the cloud (for new devices, key
-  rotation, or fw changes) and **merge** the result: adds new devices, keeps
-  devices you excluded excluded, and never overwrites a working network key or
-  mesh ID with a blank one. Optional `config_entry_id` targets one account;
-  omit it to refresh all. Manual, no background polling. For a UI equivalent
-  with a device picker, use **Reconfigure** (below)
-- `orbit_bhyve.get_program` — read back a program slot (A–F) as structured
-  data (`SupportsResponse.ONLY`): days, start times, per-zone durations
-- `orbit_bhyve.set_program` — store/replace a program in a slot: watering
-  days (weekdays / even / odd / every-N-days), start time(s), per-zone
-  run durations. Optionally enable it in the same call
-- `orbit_bhyve.delete_program` — clear a program slot
-- `orbit_bhyve.recover_firmware` — re-send the official firmware to an
-  `HT25-0000` stuck in its bootloader, by MAC `address`. See "Recovering a
-  timer stuck after a firmware update" below
-- `orbit_bhyve.probe_status`, `orbit_bhyve.probe_send` and
-  `orbit_bhyve.probe_magic` are debug actions for reverse engineering a new
-  model or firmware. `probe_status` forces a fresh connect and init,
-  `probe_send` sends a raw inner frame as hex, and `probe_magic` changes a
-  device's frame magic byte until the next restart. The decoded replies go to
-  the Home Assistant log. You don't need them for normal use
+### `orbit_bhyve.start_watering`
+
+Opens one or more zone valves for a set time. The timer closes the valve itself
+when the time is up.
+
+- `entity_id` (required): the B-Hyve valve entities to open, as a target. A
+  target that isn't a B-Hyve valve is an error
+- `duration` (optional): how long to water, in seconds, 1 to 65535. Defaults
+  to 600
+
+### `orbit_bhyve.stop_all`
+
+Stops watering on every timer of every B-Hyve account set up in Home
+Assistant. It takes no fields and no target.
+
+### `orbit_bhyve.refresh_devices`
+
+Re-queries the cloud (for new devices, key rotation, or fw changes) and
+**merges** the result: adds new devices, keeps devices you excluded excluded,
+and never overwrites a working network key or mesh ID with a blank one.
+Manual, no background polling. For a UI equivalent with a device picker, use
+**Reconfigure** (below).
+
+- `config_entry_id` (optional): the B-Hyve account entry, or a list of them,
+  to refresh. Omit it to refresh every account
+
+### `orbit_bhyve.get_program`
+
+Reads back the stored programs of a protobuf-family valve (HT34A / HT34 /
+HT32A / HT31 / HT25G2 / HT25A) as structured data. It only returns a response
+(`SupportsResponse.ONLY`), so call it with `response_variable`.
+
+- `device_id` (required): the B-Hyve valve device, or a list of them
+- `slot` (optional): `A` to `D`, the four slots the B-Hyve app shows. Omit it
+  to get every slot. `E` and `F` work too for the device's two hidden slots
+
+The response is `devices`, keyed by MAC, each with a `name` and a `programs`
+list. A program has `slot`, `empty`, and when it isn't empty `enabled`,
+`name`, `day_mode`, `weekday_mask` (bit 0 is Sunday), `interval_days`,
+`interval_anchor`, `start_times` (`HH:MM`), `zones` (`zone` and `minutes`) and
+`budget`.
+
+### `orbit_bhyve.set_program`
+
+Stores or replaces a program in a slot, and can enable it in the same call.
+Same valves as `get_program`.
+
+- `device_id` (required): the B-Hyve valve device, or a list of them
+- `slot` (required): `A` to `D` (`E` and `F` are accepted too)
+- `day_mode` (required): one of `weekdays`, `interval`, `odd`, `even` or `once`
+- `weekdays` (for `weekdays`): a list of `sun`, `mon`, `tue`, `wed`, `thu`,
+  `fri`, `sat`
+- `interval_days` (for `interval`): run every N days, 1 to 31
+- `interval_anchor` (optional, for `interval`): the ISO date the interval
+  counts from. Defaults to today
+- `start_times` (required): one or more device-local start times as `HH:MM`
+- `zones` (required): a list of `{zone, minutes}`. `zone` is 1 to 16 and
+  `minutes` is 1 to 1440
+- `name` (optional): a label stored on the device, up to 32 bytes
+- `budget` (optional): the seasonal adjust percentage, 0 to 300. Defaults
+  to 100
+- `enabled` (optional): `true` also enables and arms the program so it runs
+  on schedule. Defaults to `false`, which only stores it
+
+### `orbit_bhyve.delete_program`
+
+Clears a program slot. Same valves as `get_program`.
+
+- `device_id` (required): the B-Hyve valve device, or a list of them
+- `slot` (required): `A` to `D` (`E` and `F` are accepted too)
+
+### `orbit_bhyve.recover_firmware`
+
+Re-sends the official firmware to an `HT25-0000` stuck in its bootloader. See
+"Recovering a timer stuck after a firmware update" below.
+
+- `address` (required): the stuck timer's MAC address
+- `config_entry_id` (optional): which saved B-Hyve login downloads the
+  firmware. Omit it to use the first one
+
+### Debug actions
+
+`orbit_bhyve.probe_status`, `orbit_bhyve.probe_send` and
+`orbit_bhyve.probe_magic` are debug actions for reverse engineering a new
+model or firmware. The decoded replies go to the Home Assistant log. You don't
+need them for normal use.
+
+- `probe_status` forces a fresh connect and init. Field: `mac` (required), the
+  timer's MAC address
+- `probe_send` sends a raw inner frame. Fields: `mac` (required), `plaintext`
+  (required, the inner frame as hex), `magic` (optional, 0 to 255, overrides
+  the frame magic byte and reconnects) and `drain_ms` (optional, 100 to
+  10000, how long to collect replies, default 2000)
+- `probe_magic` changes a device's frame magic byte until the next restart.
+  Fields: `mac` (required) and `magic` (required, 0 to 255)
 
 Every action raises an error you can see in the UI or an automation trace when
 it fails, for example when a timer doesn't confirm a write or a target isn't a
@@ -283,8 +368,10 @@ Options apply in place, so saving them doesn't reconnect any timer.
 ## Reconfigure (adding a device you bought later)
 
 The device list is captured in the config entry at setup and is **not**
-refreshed by a reload or an HA restart, so a newly-purchased timer won't appear
-on its own. Adding the account a second time doesn't work either — the entry is
+refreshed by a reload or an HA restart. A newly-purchased timer is added on its
+own once Home Assistant hears it advertise (see "Bluetooth discovery" above),
+but not one that's out of range of every adapter and proxy, or one you removed
+before. Adding the account a second time doesn't work either — the entry is
 keyed on your email, so the flow aborts with "already configured".
 
 Settings → Devices & Services → Orbit B-Hyve BLE → ⋮ → **Reconfigure**:
@@ -372,25 +459,36 @@ minutes while idle and every 30 seconds while a zone is running (both are in
 the options flow). Gen2 and XD timers connect over BLE and read their status on
 every poll. HT25 mesh timers are passive by default and take their state from
 command acks and a wall clock timer, unless you turn on **Mesh live status
-poll**. While a connection is open the timer also pushes acks and status
-frames, which update the entities right away instead of waiting for the next
-poll.
+poll**. They still connect once after Home Assistant starts to read their
+current state and battery, and on each idle poll after a connect to them
+failed, until one gets through. While a connection is open the timer also
+pushes acks and status frames, which update the entities right away instead of
+waiting for the next poll.
 
-After 3 polls in a row time out, the timer's state entities (valve, watering,
-flow, status, programs and so on) go unavailable and the log says so once. They
-come back on the next poll that gets through, which is logged once too. The
-settings entities, **Connected**, **Sync** and the signal and timeout
-diagnostics stay available, because they're how you find out what's wrong.
-**Battery**, **Battery voltage**, **Firmware version** and **Last run water
-used** keep their last reading instead. A deep-sleeping timer only reports them
-on a connect, so the last value is still the best one there is. The HT25
-**Problem** sensor stays available too, because a timer stuck in its bootloader
-fails every poll and that's when it has to say so.
+Setup doesn't wait for the timers, because they deep-sleep. Until a timer has
+answered once since Home Assistant started, its entities that show the timer's
+state are unavailable rather than showing an old or made-up value. If that
+first try fails, the next advertisement Home Assistant hears from the timer
+tries again, waiting a minute at first and longer after each failure.
 
-The cloud isn't polled at all. Adding a timer to your B-Hyve account doesn't
-show up until you reconfigure, call `refresh_devices` or confirm its
-Bluetooth discovery card. A reconfigure that adds or removes timers applies to
-the running entry without a reload. Only a change to a timer that's already set
+After that they go unavailable again when 3 tries in a row to reach the timer
+fail, or when Home Assistant's Bluetooth stops hearing it advertise (it gives up
+after a few minutes of silence, the same as for any other Bluetooth device). A
+timer that's asleep still advertises, so a quiet hour doesn't make it flap. The
+log says so once, with the reason, and once more when the timer is back. That's
+the valve, watering, flow, status, programs, **Battery**, **Battery voltage**,
+**Firmware version**, **Last run water used** and so on. The settings entities,
+**Connected**, **Sync** and the signal and timeout diagnostics stay available,
+because they're how you find out what's wrong. The HT25 **Problem** sensor
+stays available too once something has been heard from the timer, because a
+timer stuck in its bootloader fails every connect and that's when it has to
+say so.
+
+The cloud isn't polled. A timer you add to your B-Hyve account is picked up
+when Home Assistant hears it advertise, and added to the running entry without
+asking (see "Bluetooth discovery" above). You can also reconfigure or call
+`refresh_devices`. A reconfigure that adds or removes timers applies to the
+running entry without a reload. Only a change to a timer that's already set
 up, like a new network key, reloads the entry.
 
 ## Use cases
@@ -482,7 +580,9 @@ automation:
   first, because a **Low battery** timer keeps answering polls but won't
   water. Then look at **Signal strength** and **Consecutive timeouts**, and
   move a proxy closer if the link is weak
-- **A timer is unavailable.** It missed 3 polls in a row, usually range or a
+- **A timer is unavailable.** The log line says why. Either it hasn't
+  answered since Home Assistant started, 3 tries in a row to reach it failed,
+  or Home Assistant's Bluetooth no longer hears it. Usually that's range or a
   flat battery. Press **Sync** to try a connect now
 - **A repair says a timer has no network key.** The cloud didn't return one at
   setup. Run **Reconfigure** or `orbit_bhyve.refresh_devices` to fetch it again
