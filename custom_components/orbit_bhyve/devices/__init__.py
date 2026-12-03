@@ -9,7 +9,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from .base import BHyveBleDeviceBase, DeviceState, UnsupportedModel
-from .hub import BHyveHubDevice
 from .ht25 import BHyveHT25Device
 from .ht25_fw0085 import BHyveHT25Fw0085Device
 from .ht25a import BHyveHT25ADevice
@@ -23,7 +22,6 @@ __all__ = [
     "BHyveBleDeviceBase",
     "DeviceState",
     "UnsupportedModel",
-    "BHyveHubDevice",
     "BHyveHT25Device",
     "BHyveHT25Fw0085Device",
     "BHyveHT25ADevice",
@@ -35,8 +33,9 @@ __all__ = [
 
 
 def resolve_device_class(*, hardware: str, firmware: str, type_: str) -> type[BHyveBleDeviceBase]:
-    if type_ == "bridge":
-        return BHyveHubDevice
+    # Hubs (type "bridge") never get here: cloud.discover() drops them and
+    # __init__._configured_records skips any an old entry still holds. One
+    # that did would land on UnsupportedModel below and be skipped.
     if (hardware or "").startswith("HT25"):
         # Mesh d7-47 hose timers are the only HT25 devices ever observed
         # reporting the "-0000" hardware suffix — treat that as the

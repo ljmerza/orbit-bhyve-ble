@@ -22,7 +22,6 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .coordinator import BHyveConfigEntry, BHyveDeviceCoordinator
-from .devices import BHyveHubDevice
 from .devices.base import PROGRAM_SLOTS, UI_SLOTS
 from .devices.protobuf import BHyveProtobufDevice
 from .entity import BHyveEntity
@@ -44,8 +43,6 @@ async def async_setup_entry(
     def _add(coordinators: list[BHyveDeviceCoordinator]) -> None:
         entities: list[ButtonEntity] = []
         for coord in coordinators:
-            if isinstance(coord.device, BHyveHubDevice):
-                continue
             if coord.device.connection is None:
                 continue
             entities.append(BHyveSyncButton(coord))

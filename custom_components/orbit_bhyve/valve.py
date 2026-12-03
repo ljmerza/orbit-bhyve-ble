@@ -20,7 +20,6 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import CONF_DEFAULT_DURATION, DEFAULT_DURATION, DOMAIN
 from .coordinator import BHyveConfigEntry, BHyveDeviceCoordinator
-from .devices import BHyveHubDevice
 from .entity import BHyveEntity
 
 _LOGGER = logging.getLogger(__name__)
@@ -40,9 +39,6 @@ async def async_setup_entry(
     def _add(coordinators: list[BHyveDeviceCoordinator]) -> None:
         entities: list[BHyveZoneValve] = []
         for coord in coordinators:
-            # Hubs are filtered upstream in cloud.discover(); guard is defensive.
-            if isinstance(coord.device, BHyveHubDevice):
-                continue
             for station in range(1, max(coord.device.stations, 1) + 1):
                 entities.append(BHyveZoneValve(coord, station, default_duration))
         async_add_entities(entities)

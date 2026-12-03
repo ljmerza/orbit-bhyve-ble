@@ -21,7 +21,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import CONF_DEFAULT_DURATION, DEFAULT_DURATION
 from .coordinator import BHyveConfigEntry, BHyveDeviceCoordinator
-from .devices import BHyveHT25Device, BHyveHubDevice
+from .devices import BHyveHT25Device
 from .devices.protobuf import BHyveProtobufDevice
 from .entity import BHyveEntity
 
@@ -57,8 +57,6 @@ async def async_setup_entry(
     def _add(coordinators: list[BHyveDeviceCoordinator]) -> None:
         entities: list[NumberEntity] = []
         for coord in coordinators:
-            if isinstance(coord.device, BHyveHubDevice):
-                continue
             entities.append(BHyveDurationNumber(coord, default_duration_sec))
             # Protobuf-family (HT34A/HT25G2) rain delay.
             if isinstance(coord.device, BHyveProtobufDevice):
