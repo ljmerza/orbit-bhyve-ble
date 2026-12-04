@@ -12,12 +12,12 @@ import pytest
 
 pytest.importorskip("homeassistant")
 
-from custom_components.orbit_bhyve.cloud import (  # noqa: E402
+from custom_components.orbit_bhyve.cloud import (
     CloudAuthError,
     CloudConnectionError,
     CloudKeyNotFound,
 )
-from custom_components.orbit_bhyve.const import (  # noqa: E402
+from custom_components.orbit_bhyve.const import (
     CONF_DEFAULT_DURATION,
     CONF_DEVICES,
     CONF_EMAIL,
@@ -32,11 +32,11 @@ from custom_components.orbit_bhyve.const import (  # noqa: E402
     CONF_POLL_WATERING,
     DOMAIN,
 )
-from ha_common import G2, XD, MockConfigEntry, make_entry, setup  # noqa: E402
-from homeassistant import config_entries  # noqa: E402
-from homeassistant.config_entries import ConfigEntryState  # noqa: E402
-from homeassistant.core import HomeAssistant  # noqa: E402
-from homeassistant.data_entry_flow import FlowResultType  # noqa: E402
+from ha_common import G2, XD, MockConfigEntry, make_entry, setup
+from homeassistant import config_entries
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 
 pytestmark = pytest.mark.usefixtures("ha_ready")
 

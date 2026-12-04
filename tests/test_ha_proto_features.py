@@ -16,11 +16,11 @@ pytest.importorskip("homeassistant")
 
 from datetime import UTC
 
-from homeassistant.exceptions import HomeAssistantError  # noqa: E402
-from orbit_bhyve.button import BHyveRunProgramButton  # noqa: E402
-from orbit_bhyve.coordinator import BHyveDeviceCoordinator  # noqa: E402
-from orbit_bhyve.devices.base import DeviceState, ProgramSummary  # noqa: E402
-from orbit_bhyve.sensor import BHyveDeviceFlowRateSensor  # noqa: E402
+from homeassistant.exceptions import HomeAssistantError
+from orbit_bhyve.button import BHyveRunProgramButton
+from orbit_bhyve.coordinator import BHyveDeviceCoordinator
+from orbit_bhyve.devices.base import DeviceState, ProgramSummary
+from orbit_bhyve.sensor import BHyveDeviceFlowRateSensor
 
 
 def _device(**state_kwargs):

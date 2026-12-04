@@ -8,8 +8,8 @@ import pytest
 
 pytest.importorskip("homeassistant")
 
-from orbit_bhyve.devices.base import DeviceState, FaultStatus  # noqa: E402
-from orbit_bhyve.sensor import BHyveDeviceStatusSensor  # noqa: E402
+from orbit_bhyve.devices.base import DeviceState, FaultStatus
+from orbit_bhyve.sensor import BHyveDeviceStatusSensor
 
 
 def _sensor(device_status):

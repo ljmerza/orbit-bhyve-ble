@@ -11,14 +11,14 @@ import pytest
 
 pytest.importorskip("homeassistant")
 
-from custom_components.orbit_bhyve.const import (  # noqa: E402
+from custom_components.orbit_bhyve.const import (
     CONF_DEFAULT_DURATION,
     CONF_DEVICES,
     CONF_KNOWN_CLOUD_IDS,
     CONF_POLL_IDLE,
     DOMAIN,
 )
-from ha_common import (  # noqa: E402
+from ha_common import (
     G2,
     MESH,
     XD,
@@ -27,14 +27,14 @@ from ha_common import (  # noqa: E402
     record,
     setup,
 )
-from homeassistant.config_entries import ConfigEntryState  # noqa: E402
-from homeassistant.core import HomeAssistant  # noqa: E402
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers import (
-    device_registry as dr,  # noqa: E402
-    entity_registry as er,  # noqa: E402
-    issue_registry as ir,  # noqa: E402
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
 )
-from homeassistant.setup import async_setup_component  # noqa: E402
+from homeassistant.setup import async_setup_component
 
 pytestmark = pytest.mark.usefixtures("ha_ready")
 
