@@ -5,13 +5,13 @@ Exercises the pure helpers in diagnostics.py — no Home Assistant required
 """
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 import json
-from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
-from orbit_bhyve.diagnostics import REDACTED, _device_snapshot, _jsonable, _redact
 from orbit_bhyve.devices.base import ProgramSummary
 from orbit_bhyve.devices.ht25g2 import BHyveHT25G2Device
+from orbit_bhyve.diagnostics import REDACTED, _device_snapshot, _jsonable, _redact
 
 
 def _fake_coord() -> SimpleNamespace:
@@ -25,7 +25,7 @@ def _fake_coord() -> SimpleNamespace:
     dev = BHyveHT25G2Device(None, record)
     dev.battery_mv = 2828
     dev.state.is_watering = True
-    dev.state.started_at = datetime(2026, 7, 18, 12, 0, tzinfo=timezone.utc)
+    dev.state.started_at = datetime(2026, 7, 18, 12, 0, tzinfo=UTC)
     dev.state.programs = {1: ProgramSummary(slot=1, empty=False, name="Lawn")}
     return SimpleNamespace(
         device=dev,

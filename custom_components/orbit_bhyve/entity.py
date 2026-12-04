@@ -10,13 +10,14 @@ from collections.abc import Awaitable
 from typing import TypeVar
 
 from bleak.exc import BleakError
+
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .connection import BleHandshakeError, BleNotConnectable
 from .const import DOMAIN
 from .coordinator import BHyveDeviceCoordinator
-from .connection import BleHandshakeError, BleNotConnectable
 from .devices import DeviceState
 
 _T = TypeVar("_T")

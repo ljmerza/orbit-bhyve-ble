@@ -9,13 +9,18 @@ No hardware or Home Assistant required.
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC
 import struct
 
 import pytest
 
-from orbit_bhyve.devices import BHyveHT25ADevice, BHyveHT25G2Device, BHyveHT34ADevice
-from orbit_bhyve.devices import protobuf as pb
-from orbit_bhyve.devices import status as rx
+from orbit_bhyve.devices import (
+    BHyveHT25ADevice,
+    BHyveHT25G2Device,
+    BHyveHT34ADevice,
+    protobuf as pb,
+    status as rx,
+)
 from orbit_bhyve.devices.base import DeviceState, ProgramSummary
 
 
@@ -272,9 +277,9 @@ def test_skip_station_byte_ref():
 
 
 def test_skip_confirms_when_zone_moves_and_reanchors_close():
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
-    old_off = datetime.now(timezone.utc) + timedelta(seconds=30)
+    old_off = datetime.now(UTC) + timedelta(seconds=30)
     dev = _make_xd(is_watering=True, active_zone=1, expected_off_at=old_off)
     dev.connection = _FakeConn(dev, _running_status(station_0idx=1, remaining=600))
     assert asyncio.run(dev.skip_current_station()) is True
@@ -298,9 +303,9 @@ def test_skip_not_confirmed_when_zone_unchanged():
 
 
 def test_skip_without_status_restores_close_time():
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
-    old_off = datetime.now(timezone.utc) + timedelta(seconds=30)
+    old_off = datetime.now(UTC) + timedelta(seconds=30)
     dev = _make_xd(is_watering=True, active_zone=1, expected_off_at=old_off)
     dev.connection = _FakeConn(dev, None)  # device never answers
     assert asyncio.run(dev.skip_current_station()) is False

@@ -17,12 +17,12 @@ re-declared, so there is a single source for both directions.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable, Coroutine
+from datetime import UTC, datetime, timedelta
 import functools
 import logging
 import struct
 import time
-from collections.abc import Callable, Coroutine
-from datetime import datetime, timedelta, timezone
 from typing import Any, Concatenate, ParamSpec, TypeVar
 
 from bleak.exc import BleakError
@@ -71,7 +71,7 @@ def _ble_write_guard(
     async def _wrapped(self: _D, /, *args: _P.args, **kwargs: _P.kwargs) -> bool:
         try:
             return await method(self, *args, **kwargs)
-        except (BleakError, asyncio.TimeoutError) as err:
+        except (TimeoutError, BleakError) as err:
             _LOGGER.warning(
                 "%s: %s %s failed on a BLE error (%s) — marginal link, not confirmed",
                 self.mac, self.log_label, method.__name__, err,
@@ -547,7 +547,7 @@ class BHyveProtobufDevice(BHyveBleDeviceBase):
                     if getattr(self, "_status_parsed", False):
                         # A real #16 was decoded this cycle: this is a genuinely
                         # successful poll.
-                        self.state.last_successful_poll = datetime.now(timezone.utc)
+                        self.state.last_successful_poll = datetime.now(UTC)
                         self.state.consecutive_timeouts = 0
                         # Flow only means anything mid-run; poll it (Gen2 only)
                         # once a run is confirmed so the reading tracks watering.
@@ -601,7 +601,7 @@ class BHyveProtobufDevice(BHyveBleDeviceBase):
             info = extract_device_info(msg)
             if info is not None:
                 self.state.device_info = info
-                self.state.device_info_at = datetime.now(timezone.utc)
+                self.state.device_info_at = datetime.now(UTC)
                 return info
         return None
 
@@ -732,7 +732,7 @@ class BHyveProtobufDevice(BHyveBleDeviceBase):
                         await asyncio.sleep(1.0)
                         await self.refresh_status()
                     if self.state.is_watering:
-                        now = datetime.now(timezone.utc)
+                        now = datetime.now(UTC)
                         self.state.active_zone = station
                         self.state.started_at = now
                         # Arm the wall-clock auto-close: the coordinator flips the valve
@@ -858,7 +858,7 @@ class BHyveProtobufDevice(BHyveBleDeviceBase):
                 # the new value makes that re-assert idempotent with the set, so the
                 # device echoes the real #16.#13 back and confirmation stays honest.
                 self.state.rain_delay_minutes = minutes
-                self.state.rain_delay_ends = datetime.fromtimestamp(expiry, tz=timezone.utc)
+                self.state.rain_delay_ends = datetime.fromtimestamp(expiry, tz=UTC)
                 # Read back the authoritative #16.#13 echo via #15{} rather than trusting
                 # the set reply's push (which the device suppresses while active). Gate
                 # "confirmed" on a real #16 decoding this cycle (_status_parsed) so the
@@ -1142,7 +1142,7 @@ class BHyveProtobufDevice(BHyveBleDeviceBase):
                         "%s: %s run program %s not confirmed", self.mac, self.log_label, letter
                     )
                     return False
-                now = datetime.now(timezone.utc)
+                now = datetime.now(UTC)
                 self.state.started_at = now
                 if not self.duration_honored:
                     self.state.expected_off_at = now + timedelta(seconds=run_sec)

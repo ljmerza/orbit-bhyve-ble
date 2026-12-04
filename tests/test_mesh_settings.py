@@ -9,7 +9,7 @@ send, not the device's reaction. No hardware or Home Assistant required.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -193,7 +193,7 @@ def test_bind_ack_sets_the_device_clock_reference():
 
 def test_device_clock_falls_back_to_host_time():
     dev = _dev()
-    now = datetime.now(timezone.utc).timestamp()
+    now = datetime.now(UTC).timestamp()
     assert abs(dev._device_utc_now() - now) <= 1
 
 
@@ -236,7 +236,7 @@ def test_stale_status_right_after_a_mode_write_does_not_flip_it(monkeypatch, on,
 def test_status_rain_delay_reads_minutes_left():
     # {status 3, _4, delay-remaining-mins u24}: 0xb4 = 180 minutes.
     dev = _dev()
-    before = datetime.now(timezone.utc)
+    before = datetime.now(UTC)
     dev._observe_plaintext(MESH + bytes.fromhex("420240") + bytes.fromhex("03b40000000000"))
     assert dev.state.rain_delay_minutes == 180
     left = (dev.state.rain_delay_ends - before).total_seconds()
@@ -282,7 +282,7 @@ def test_set_rain_delay_sends_end_time_anchored_to_device_clock():
     # Device clock deliberately ~5 months behind the host, as on main before
     # the clock fix: the end time must follow the device's clock.
     dev, conn = _wired(device_clock=0x69F693DE)
-    before = datetime.now(timezone.utc)
+    before = datetime.now(UTC)
     assert asyncio.run(dev.set_rain_delay(120)) is True
     assert conn.actuations == 1  # first write gets the fresh bind
     assert len(conn.sent) == 1  # msg 10 is rejected by fw0085; end time only
@@ -305,7 +305,7 @@ def test_rain_delay_unacked_is_not_confirmed():
 def test_clear_rain_delay_writes_zeros():
     dev, conn = _wired()
     dev.state.rain_delay_minutes = 60
-    dev.state.rain_delay_ends = datetime.now(timezone.utc) + timedelta(hours=1)
+    dev.state.rain_delay_ends = datetime.now(UTC) + timedelta(hours=1)
     assert asyncio.run(dev.set_rain_delay(0)) is True
     assert [f.hex() for f in conn.sent] == ["d747981840" "00000000"]
     assert dev.state.rain_delay_minutes == 0

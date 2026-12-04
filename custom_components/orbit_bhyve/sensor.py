@@ -7,8 +7,8 @@ discharge approximation (`devices.base._mv_to_pct`).
 """
 from __future__ import annotations
 
-import time
 from datetime import datetime
+import time
 from typing import Any, cast
 
 from homeassistant.components.sensor import (
@@ -18,20 +18,20 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.const import (
-    EntityCategory,
     PERCENTAGE,
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
+    EntityCategory,
     UnitOfElectricPotential,
     UnitOfVolume,
     UnitOfVolumeFlowRate,
 )
-
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
 from .coordinator import BHyveConfigEntry, BHyveDeviceCoordinator
+from .devices import BHyveHT25Device
 from .devices.base import (
     PROGRAM_SLOTS,
     SLOT_LETTERS,
@@ -39,7 +39,6 @@ from .devices.base import (
     ProgramSummary,
     accumulate_gallons,
 )
-from .devices import BHyveHT25Device
 from .devices.mesh import MeshDeviceInfo
 from .devices.protobuf import BHyveProtobufDevice
 from .devices.status import RAIN_SENSOR_STATES, app_flow_gpm, flow_gallons

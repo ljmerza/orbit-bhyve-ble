@@ -10,10 +10,10 @@ cryptography, both available.
 """
 from __future__ import annotations
 
-import sys
-import types
 from importlib.util import find_spec
 from pathlib import Path
+import sys
+import types
 
 _CC = Path(__file__).resolve().parent.parent / "custom_components"
 

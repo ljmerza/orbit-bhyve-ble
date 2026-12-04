@@ -40,4 +40,9 @@ jobs:
       mypy: true
       mypy-requirements-file: requirements_test.txt
       mypy-extra-packages: mypy==2.4.1
+      # Rules and settings in ruff.toml. Pinned so a new Ruff release can't
+      # fail CI on code nobody changed.
+      ruff: true
+      ruff-version: "0.17.6"
+      ruff-paths: custom_components tests scripts
     secrets: inherit

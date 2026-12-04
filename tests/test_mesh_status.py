@@ -9,7 +9,7 @@ Assistant required.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from orbit_bhyve.devices.ht25 import BHyveHT25Device
 
@@ -86,7 +86,7 @@ def test_program_run_ends_on_idle():
 
 def test_active_status_decodes_countdown():
     dev = _dev()
-    before = datetime.now(timezone.utc)
+    before = datetime.now(UTC)
     # The doc's captured frame: 1 s into a 600 s run -> 599 s remaining.
     dev._observe_plaintext(_status_frame(_active_payload(599, 600)))
     assert dev.state.is_watering is True
@@ -117,7 +117,7 @@ def test_idle_status_clears_run_state():
     dev.state.is_watering = True
     dev.state.active_zone = 1
     dev.state.seconds_remaining = 300
-    dev.state.expected_off_at = datetime.now(timezone.utc) + timedelta(seconds=300)
+    dev.state.expected_off_at = datetime.now(UTC) + timedelta(seconds=300)
     dev._observe_plaintext(_status_frame(IDLE_PAYLOAD))
     assert dev.state.is_watering is False
     assert dev.state.active_zone is None
@@ -152,7 +152,7 @@ def test_countdown_failing_duration_crosscheck_not_applied():
 
 def test_off_timer_only_moves_earlier():
     dev = _dev()
-    near = datetime.now(timezone.utc) + timedelta(seconds=300)
+    near = datetime.now(UTC) + timedelta(seconds=300)
     dev.state.is_watering = True
     dev.state.expected_off_at = near
     # Device claims 599 s remaining -> later than the armed off-timer: ignored.
@@ -186,7 +186,7 @@ def test_refresh_state_active_poll_gating():
     assert calls == [1]
 
     # Option off (default) and the last reach succeeded: passive, no connect.
-    dev.state.last_successful_poll = datetime.now(timezone.utc) - timedelta(minutes=5)
+    dev.state.last_successful_poll = datetime.now(UTC) - timedelta(minutes=5)
     asyncio.run(dev.refresh_state())
     assert calls == [1]
 
@@ -202,12 +202,12 @@ def test_refresh_state_active_poll_gating():
 
     # Option on + idle but reached moments ago (Sync/actuation): skipped.
     dev.state.is_watering = False
-    dev.state.last_successful_poll = datetime.now(timezone.utc)
+    dev.state.last_successful_poll = datetime.now(UTC)
     asyncio.run(dev.refresh_state())
     assert calls == [1, 1]
 
     # Stale last reach -> connects again.
-    dev.state.last_successful_poll = datetime.now(timezone.utc) - timedelta(seconds=60)
+    dev.state.last_successful_poll = datetime.now(UTC) - timedelta(seconds=60)
     asyncio.run(dev.refresh_state())
     assert calls == [1, 1, 1]
 

@@ -20,10 +20,10 @@ a capped WRITE_ACK_TIMEOUT_SEC and the notification drain is the real ack.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 import logging
 import os
 import struct
-from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from bleak import BleakClient
@@ -209,7 +209,7 @@ class BHyveBleConnection:
             await self._open()
         except BleBootloaderMode:
             raise
-        except (BleHandshakeError, asyncio.TimeoutError) as err:
+        except (TimeoutError, BleHandshakeError) as err:
             raise BleHandshakeError(f"{self.mac}: handshake failed: {err}") from err
 
     async def _open(self) -> None:
@@ -254,7 +254,7 @@ class BHyveBleConnection:
                 await asyncio.wait_for(self._handshake(), timeout=HANDSHAKE_TIMEOUT_SEC)
             except BleBootloaderMode:
                 raise
-            except (asyncio.TimeoutError, BleakError, OSError, BleHandshakeError) as err:
+            except (TimeoutError, BleakError, OSError, BleHandshakeError) as err:
                 last_err = err
                 _LOGGER.debug(
                     "%s: open attempt %d/%d failed: %s", self.mac, attempt, OPEN_MAX_ATTEMPTS, err
@@ -530,7 +530,7 @@ class BHyveBleConnection:
                 self._client.write_gatt_char(WRITE_CHAR, frame, response=True),
                 timeout=WRITE_ACK_TIMEOUT_SEC,
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             pass
 
     async def _drain(self, drain_ms: int) -> None:
@@ -552,7 +552,7 @@ class BHyveBleConnection:
             timeout = min(NOTIF_QUIET_SEC, remaining) if self._notif_buf else remaining
             try:
                 await asyncio.wait_for(self._notif_event.wait(), timeout)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 return  # no new frame within the window -> reply complete (or silent)
 
     async def _write_and_drain(self, plaintext: bytes, drain_ms: int) -> list[bytes]:
@@ -625,7 +625,7 @@ class BHyveBleConnection:
                 try:
                     if self._post_handshake_hook is not None:
                         await self._post_handshake_hook(self)
-                except (BleakError, OSError, asyncio.TimeoutError) as err:
+                except (TimeoutError, BleakError, OSError) as err:
                     _LOGGER.debug(
                         "%s: pooled bind refresh failed (%s) — reopening a fresh session",
                         self.mac, err,

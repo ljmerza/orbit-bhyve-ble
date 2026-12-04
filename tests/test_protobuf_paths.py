@@ -9,9 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
-from orbit_bhyve.devices import BHyveHT25ADevice, BHyveHT25G2Device
-from orbit_bhyve.devices import protobuf as pb
-from orbit_bhyve.devices import status as rx
+from orbit_bhyve.devices import BHyveHT25ADevice, BHyveHT25G2Device, protobuf as pb, status as rx
 from orbit_bhyve.devices.base import DeviceState, ProgramSpec, ProgramSummary
 
 

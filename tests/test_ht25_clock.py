@@ -8,7 +8,7 @@ EDT offset (HW-verified 2026-10-11). No hardware or Home Assistant required.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
@@ -35,7 +35,7 @@ def test_clock_payload_positive_and_half_hour_offset():
 
 
 def test_clock_payload_utc_offset_zero():
-    now = datetime.fromtimestamp(1791749315, tz=timezone.utc)
+    now = datetime.fromtimestamp(1791749315, tz=UTC)
     assert clock_payload(now)[4:] == b"\x00\x00"
 
 

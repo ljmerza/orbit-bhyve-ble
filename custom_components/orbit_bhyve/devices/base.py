@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import abc
 import asyncio
-import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+import logging
 from typing import TYPE_CHECKING, Any
 
 from ..connection import BHyveBleConnection
@@ -457,7 +457,7 @@ class BHyveBleDeviceBase(abc.ABC):
         socket is torn down between operations, so "reachable" means the last
         reach succeeded — not that a socket is open right now."""
         self.state.is_connected = True
-        self.state.last_successful_poll = datetime.now(timezone.utc)
+        self.state.last_successful_poll = datetime.now(UTC)
         self.state.consecutive_timeouts = 0
 
     def _mark_unreachable(self) -> None:
@@ -542,7 +542,7 @@ class BHyveBleDeviceBase(abc.ABC):
                 self.mac, pt[5:12].hex(), counts, duration,
             )
             return
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         self.state.seconds_remaining = remaining
         if self.state.active_zone is None:
             self.state.active_zone = 1  # mesh HT25 is single-station
@@ -592,7 +592,7 @@ class BHyveBleDeviceBase(abc.ABC):
         return info.rssi if info is not None else None
 
     def _stamp_command(self, label: str, n_notifs: int) -> None:
-        self.state.last_command_at = datetime.now(timezone.utc)
+        self.state.last_command_at = datetime.now(UTC)
         self.state.last_command_label = label
         self.state.notifications_last_cmd = n_notifs
 

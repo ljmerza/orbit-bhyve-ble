@@ -10,12 +10,11 @@ from __future__ import annotations
 
 import asyncio
 
-import pytest
 from bleak.exc import BleakError
+import pytest
 
 from orbit_bhyve.connection import BHyveBleConnection
-from orbit_bhyve.devices import protobuf as tx
-from orbit_bhyve.devices import status as rx
+from orbit_bhyve.devices import protobuf as tx, status as rx
 from orbit_bhyve.devices.base import (
     MAX_PROGRAM_NAME_BYTES,
     DeviceState,
@@ -25,7 +24,6 @@ from orbit_bhyve.devices.base import (
     validate_program_name,
 )
 from orbit_bhyve.devices.ht25g2 import BHyveHT25G2Device
-
 
 # --- builder byte references (W0 hardware-verified; same as the CLI) --------
 

@@ -6,14 +6,13 @@ HT25G2 Gen2 valves. No hardware or Home Assistant required.
 """
 from __future__ import annotations
 
+from datetime import UTC
 from types import SimpleNamespace
 
 import pytest
 
-from orbit_bhyve.devices import protobuf as tx
-from orbit_bhyve.devices import status as rx
+from orbit_bhyve.devices import protobuf as tx, status as rx
 from orbit_bhyve.devices.base import DeviceState, FaultStatus
-
 
 # --- protobuf low-level helpers -------------------------------------------
 
@@ -434,10 +433,10 @@ def test_apply_clears_stale_rain_delay_on_idle_status_without_block():
     # Regression for the "7 hours ago / still 3h" staleness: once a delay
     # expires the device omits #16.#13, so an idle status (run-state 1) with no
     # rain-delay block must clear the previously-set value.
-    from datetime import datetime, timezone
+    from datetime import datetime
     dev = _fake_device()
     dev.state.rain_delay_minutes = 180
-    dev.state.rain_delay_ends = datetime.now(timezone.utc)
+    dev.state.rain_delay_ends = datetime.now(UTC)
     rx.apply_status_plaintext(dev, tx._build_message(_status_pb(run_state=1)))
     assert dev.state.rain_delay_minutes == 0
     assert dev.state.rain_delay_ends is None
@@ -472,8 +471,8 @@ def test_apply_clears_rain_delay_on_bare_block():
     # previously-set delay (HA showed a stale value before this fix, 2026-06-30).
     dev = _fake_device()
     dev.state.rain_delay_minutes = 60  # 1h was set
-    from datetime import datetime, timezone
-    dev.state.rain_delay_ends = datetime.now(timezone.utc)
+    from datetime import datetime
+    dev.state.rain_delay_ends = datetime.now(UTC)
     rx.apply_status_plaintext(dev, tx._build_message(_status_bare_rain_delay(0)))
     assert dev.state.rain_delay_minutes == 0
     assert dev.state.rain_delay_ends is None

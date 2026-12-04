@@ -14,9 +14,7 @@ import pytest
 pytest.importorskip("homeassistant")
 
 from homeassistant.config_entries import ConfigEntryState  # noqa: E402
-
 from homeassistant.exceptions import HomeAssistantError  # noqa: E402
-
 from orbit_bhyve import refresh as rf  # noqa: E402
 from orbit_bhyve.cloud import (  # noqa: E402
     CloudAuthError,

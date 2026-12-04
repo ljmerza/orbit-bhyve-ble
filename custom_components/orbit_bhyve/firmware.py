@@ -24,11 +24,11 @@ No Home Assistant imports: the CLI in scripts/ drives this module directly.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
+from dataclasses import dataclass
 import hashlib
 import logging
 import struct
-from collections.abc import Callable
-from dataclasses import dataclass
 from typing import Any
 
 from bleak import BleakClient
@@ -244,7 +244,7 @@ class BootloaderSession:
                 WRITE_RESPONSE_PROBE_SEC,
             )
             self._write_response = True
-        except asyncio.TimeoutError:
+        except TimeoutError:
             self._write_response = False
         # Let the probe's own progress notification land before the next query.
         await asyncio.sleep(0.5)
@@ -258,7 +258,7 @@ class BootloaderSession:
             await asyncio.wait_for(self._event.wait(), PROGRESS_TIMEOUT_SEC)
             assert self._latest is not None
             return self._latest
-        except asyncio.TimeoutError:
+        except TimeoutError:
             raw = await self._client.read_gatt_char(READ_CHAR)
             return parse_progress(bytes(raw))
 
@@ -342,7 +342,7 @@ class BootloaderSession:
             try:
                 await self._write(data_frame(chunk))
                 return offset + len(chunk)
-            except (BleakError, asyncio.TimeoutError) as err:
+            except (TimeoutError, BleakError) as err:
                 if attempt == MAX_WRITE_RETRIES:
                     raise
                 _LOGGER.warning("block write at %d failed (%s); re-reading offset", offset, err)
@@ -360,7 +360,7 @@ class BootloaderSession:
         """Tell the bootloader to install. The device drops the link as it reboots."""
         try:
             await self._write(install_command())
-        except (BleakError, asyncio.TimeoutError) as err:
+        except (TimeoutError, BleakError) as err:
             _LOGGER.debug("install write ended with %s (expected on reboot)", err)
 
     @staticmethod

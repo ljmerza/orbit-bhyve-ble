@@ -20,9 +20,9 @@ login; with one, confirming looks the timer up on the saved account(s) again.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass, field
 import logging
 import time
-from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
@@ -50,18 +50,18 @@ from .const import (
     CONF_EMAIL,
     CONF_FLOW_COUNTS_PER_GALLON,
     CONF_HUB_MESH_OVERRIDES,
-    CONF_MESH_STATUS_POLL,
     CONF_IDLE_DISCONNECT,
     CONF_INCLUDE,
     CONF_KNOWN_CLOUD_IDS,
+    CONF_MESH_STATUS_POLL,
     CONF_PASSWORD,
     CONF_POLL_IDLE,
     CONF_POLL_WATERING,
     DEFAULT_DURATION,
     DEFAULT_FLOW_COUNTS_PER_GALLON,
     DEFAULT_HUB_MESH_OVERRIDES,
-    DEFAULT_MESH_STATUS_POLL,
     DEFAULT_IDLE_DISCONNECT,
+    DEFAULT_MESH_STATUS_POLL,
     DEFAULT_POLL_IDLE,
     DEFAULT_POLL_WATERING,
     DOMAIN,

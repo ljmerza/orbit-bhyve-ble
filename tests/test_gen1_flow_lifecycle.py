@@ -21,8 +21,6 @@ from __future__ import annotations
 
 import asyncio
 
-import pytest
-
 from orbit_bhyve.connection import BHyveBleConnection
 from orbit_bhyve.devices.ht25 import (
     D747_ROUTING,

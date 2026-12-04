@@ -12,11 +12,6 @@ import pytest
 
 pytest.importorskip("homeassistant")
 
-from homeassistant import config_entries  # noqa: E402
-from homeassistant.config_entries import ConfigEntryState  # noqa: E402
-from homeassistant.core import HomeAssistant  # noqa: E402
-from homeassistant.data_entry_flow import FlowResultType  # noqa: E402
-
 from custom_components.orbit_bhyve.cloud import (  # noqa: E402
     CloudAuthError,
     CloudConnectionError,
@@ -26,6 +21,7 @@ from custom_components.orbit_bhyve.const import (  # noqa: E402
     CONF_DEFAULT_DURATION,
     CONF_DEVICES,
     CONF_EMAIL,
+    CONF_FLOW_COUNTS_PER_GALLON,
     CONF_HUB_MESH_OVERRIDES,
     CONF_IDLE_DISCONNECT,
     CONF_INCLUDE,
@@ -34,11 +30,13 @@ from custom_components.orbit_bhyve.const import (  # noqa: E402
     CONF_PASSWORD,
     CONF_POLL_IDLE,
     CONF_POLL_WATERING,
-    CONF_FLOW_COUNTS_PER_GALLON,
     DOMAIN,
 )
-
 from ha_common import G2, XD, MockConfigEntry, make_entry, setup  # noqa: E402
+from homeassistant import config_entries  # noqa: E402
+from homeassistant.config_entries import ConfigEntryState  # noqa: E402
+from homeassistant.core import HomeAssistant  # noqa: E402
+from homeassistant.data_entry_flow import FlowResultType  # noqa: E402
 
 pytestmark = pytest.mark.usefixtures("ha_ready")
 
@@ -96,6 +94,7 @@ def _ble_device(address: str, name: str | None) -> Any:
 
 def service_info(address: str, name: str | None = "BH-Valve") -> Any:
     from bleak.backends.scanner import AdvertisementData
+
     from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 
     uuids = ["0000fe32-0000-1000-8000-00805f9b34fb"]

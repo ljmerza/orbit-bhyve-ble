@@ -11,15 +11,17 @@ carry the real clock, not a session id.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 import logging
 import re
-from datetime import datetime, timedelta, timezone
 import struct
 import time
-from collections.abc import Callable
 
 from bleak.exc import BleakError
 
+from ..connection import BHyveBleConnection, BleHandshakeError, BleNotConnectable
+from .base import BHyveBleDeviceBase, DeviceState, ha_local_now
 from .mesh import (
     DEVICE_CONTROL_SET_RUN_MODE,
     MeshDeviceInfo,
@@ -31,8 +33,6 @@ from .mesh import (
     parse_last_water_cycle,
     run_mode_body,
 )
-from ..connection import BHyveBleConnection, BleHandshakeError, BleNotConnectable
-from .base import BHyveBleDeviceBase, DeviceState, ha_local_now
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -277,7 +277,7 @@ class BHyveHT25Device(BHyveBleDeviceBase):
             # TX echo (reply bit clear), not a device ack.
             return
         cmd = pt[2] & ~0x40
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if cmd == 0xB6:  # START ack — device accepted watering
             dur = None
             if len(pt) >= 8 and pt[5] == 0x04:
@@ -450,7 +450,7 @@ class BHyveHT25Device(BHyveBleDeviceBase):
             return self.state
         # Skip if something else (Sync button, an actuation) reached the
         # device moments ago — no point paying for a second connect.
-        if recent is None or (datetime.now(timezone.utc) - recent).total_seconds() > 10:
+        if recent is None or (datetime.now(UTC) - recent).total_seconds() > 10:
             try:
                 await self._connect_refresh()
             except (BleNotConnectable, BleHandshakeError) as err:
@@ -472,7 +472,7 @@ class BHyveHT25Device(BHyveBleDeviceBase):
             try:
                 await self.connection.disconnect()
                 await self.connection.ensure_connected()
-            except (BleakError, asyncio.TimeoutError, OSError) as err:
+            except (TimeoutError, BleakError, OSError) as err:
                 _LOGGER.debug("%s: status refresh connect failed: %s", self.mac, err)
                 self._mark_unreachable()
             else:
@@ -608,7 +608,7 @@ class BHyveHT25Device(BHyveBleDeviceBase):
             frame = self._flow_subscribe_frame()
             _LOGGER.debug("%s: flow subscribe tx pt=%s", self.mac, frame.hex())
             await self.connection.send(frame, drain_ms=1200)
-        except (BleakError, asyncio.TimeoutError, OSError) as err:
+        except (TimeoutError, BleakError, OSError) as err:
             _LOGGER.warning("%s: flow subscribe failed: %s", self.mac, err)
             self._end_gen1_flow()
             return
@@ -630,7 +630,7 @@ class BHyveHT25Device(BHyveBleDeviceBase):
                     await asyncio.wait_for(
                         self._api_lock.acquire(), timeout=GEN1_RENEW_LOCK_TIMEOUT
                     )
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     _LOGGER.debug("%s: flow renewal skipped, device busy", self.mac)
                     continue
                 try:
@@ -638,7 +638,7 @@ class BHyveHT25Device(BHyveBleDeviceBase):
                         return
                     frame = self._flow_subscribe_frame()
                     await self.connection.send(frame, drain_ms=1200)
-                except (BleakError, asyncio.TimeoutError, OSError) as err:
+                except (TimeoutError, BleakError, OSError) as err:
                     _LOGGER.debug("%s: flow renewal failed: %s", self.mac, err)
                 finally:
                     self._api_lock.release()
@@ -729,7 +729,7 @@ class BHyveHT25Device(BHyveBleDeviceBase):
         elif msg == SEQ_BIND and len(body) >= 4:
             # utc-time ack (bind/rebind): echoes the clock the device now runs.
             dev_utc = int.from_bytes(body[0:4], "little")
-            self._clock_ref = (dev_utc, datetime.now(timezone.utc).timestamp())
+            self._clock_ref = (dev_utc, datetime.now(UTC).timestamp())
             state.device_clock = dev_utc
         elif msg == SEQ_MANUAL_PRESET and len(body) >= 2:
             secs = int.from_bytes(body[0:2], "little")
@@ -768,7 +768,7 @@ class BHyveHT25Device(BHyveBleDeviceBase):
             if minutes != state.rain_delay_minutes:
                 state.rain_delay_minutes = minutes
                 state.rain_delay_ends = (
-                    datetime.now(timezone.utc) + timedelta(minutes=minutes) if minutes else None
+                    datetime.now(UTC) + timedelta(minutes=minutes) if minutes else None
                 )
         elif status == STATUS_IDLE:
             state.rain_delay_minutes = 0
@@ -782,7 +782,7 @@ class BHyveHT25Device(BHyveBleDeviceBase):
     def _device_utc_now(self) -> int:
         """The device's own UTC clock, carried forward from the last utc-time
         ack. Host time until an ack has been seen."""
-        host = datetime.now(timezone.utc).timestamp()
+        host = datetime.now(UTC).timestamp()
         if self._clock_ref is None:
             return int(host)
         dev_utc, at = self._clock_ref
@@ -812,7 +812,7 @@ class BHyveHT25Device(BHyveBleDeviceBase):
                     acked = acked and key in self._write_acks
                 self._stamp_command(label, n)
                 self._mark_reached()
-            except (BleakError, asyncio.TimeoutError, OSError) as err:
+            except (TimeoutError, BleakError, OSError) as err:
                 _LOGGER.warning("%s: %s failed on a BLE error: %s", self.mac, label, err)
                 return False
             finally:
@@ -843,7 +843,7 @@ class BHyveHT25Device(BHyveBleDeviceBase):
         )
         if ok:
             self.state.rain_delay_minutes = minutes
-            self.state.rain_delay_ends = datetime.now(timezone.utc) + timedelta(seconds=secs)
+            self.state.rain_delay_ends = datetime.now(UTC) + timedelta(seconds=secs)
         return ok
 
     async def clear_rain_delay(self) -> bool:
@@ -900,6 +900,6 @@ class BHyveHT25Device(BHyveBleDeviceBase):
         for frame in frames:
             try:
                 await self.connection.send(frame, drain_ms=800)
-            except (BleakError, asyncio.TimeoutError, OSError) as err:
+            except (TimeoutError, BleakError, OSError) as err:
                 _LOGGER.debug("%s: mesh read %s failed: %s", self.mac, frame.hex(), err)
                 return

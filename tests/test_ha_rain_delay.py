@@ -19,7 +19,6 @@ import pytest
 pytest.importorskip("homeassistant")
 
 from homeassistant.exceptions import HomeAssistantError  # noqa: E402
-
 from orbit_bhyve.coordinator import BHyveDeviceCoordinator  # noqa: E402
 from orbit_bhyve.number import BHyveRainDelayNumber  # noqa: E402
 from orbit_bhyve.select import BHyveRainDelaySelect  # noqa: E402
