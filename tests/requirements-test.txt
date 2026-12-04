@@ -3,9 +3,9 @@
 # namespace so the submodules import without the HA-heavy package __init__.
 pytest>=8.0
 # Runtime deps pulled in transitively by the device/connection modules. The BT
-# stack is pinned to what the newest tested Home Assistant (2026.12.0) ships, so
-# this suite never runs a bleak/bleak-retry-connector that no HA has. The HA
+# stack and cryptography are pinned to what the newest tested Home Assistant
+# (2026.12.0) ships, so this suite never runs a version that no HA has. The HA
 # test jobs in .github/workflows/validate.yaml re-pin these to their own HA.
 bleak==3.0.2
 bleak-retry-connector==4.7.1
-cryptography>=42.0
+cryptography==50.0.2
