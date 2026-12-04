@@ -6,12 +6,12 @@ cloud is never touched at runtime.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 import inspect
 import logging
 import time
-from collections.abc import Callable
-from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, cast
 
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
@@ -343,7 +343,7 @@ class BHyveDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
         # commanded; mirror that on the wall clock so the entity doesn't sit
         # stuck-open forever once the BLE connection drops.
         if state.is_watering and state.expected_off_at is not None:
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             if now >= state.expected_off_at + timedelta(seconds=EXPIRY_GRACE_SEC):
                 state.is_watering = False
                 state.active_zone = None
@@ -362,7 +362,7 @@ class BHyveDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
         # Rain-delay expiry (wall clock): once the stored end passes, clear the
         # display immediately rather than waiting for the next status poll — so
         # "Rain delay" and "Rain delay ends" don't linger past the delay's end.
-        if state.rain_delay_ends is not None and datetime.now(timezone.utc) >= state.rain_delay_ends:
+        if state.rain_delay_ends is not None and datetime.now(UTC) >= state.rain_delay_ends:
             state.rain_delay_minutes = 0
             state.rain_delay_ends = None
         # Adjust polling cadence based on observed state. While watering, if
@@ -376,7 +376,7 @@ class BHyveDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
                 secs_until_off = (
                     state.expected_off_at
                     + timedelta(seconds=EXPIRY_GRACE_SEC)
-                    - datetime.now(timezone.utc)
+                    - datetime.now(UTC)
                 ).total_seconds()
                 if 0 < secs_until_off < target:
                     target = max(1, int(secs_until_off))

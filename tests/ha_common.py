@@ -17,7 +17,7 @@ try:
 except ImportError:
     from pytest_homeassistant_custom_component.common import (
         MockConfigEntry,
-        mock_restore_cache_with_extra_data,
+        mock_restore_cache_with_extra_data,  # noqa: F401  # re-exported, see above
     )
 
 from custom_components.orbit_bhyve.const import (

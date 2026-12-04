@@ -9,8 +9,8 @@ from __future__ import annotations
 import asyncio
 import struct
 
-import pytest
 from bleak.exc import BleakError
+import pytest
 
 from orbit_bhyve import firmware as fw
 from orbit_bhyve.const import READ_CHAR, WRITE_CHAR
@@ -400,6 +400,7 @@ def test_restart_rejected_by_device_says_to_pull_batteries():
 
 def _client_with_chars(*uuids):
     from types import SimpleNamespace
+
     from orbit_bhyve.const import SERVICE_UUID
 
     service = SimpleNamespace(characteristics=[SimpleNamespace(uuid=u) for u in uuids])

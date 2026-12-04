@@ -19,13 +19,14 @@ firmware.NO_RESPONSE_CHECK_EVERY) — not yet verified on hardware.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 import hashlib
 import logging
-from collections.abc import Awaitable, Callable
 
 from bleak import BleakClient
 from bleak.exc import BleakError
 from bleak_retry_connector import establish_connection
+
 from homeassistant.components import persistent_notification
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -284,10 +285,10 @@ async def _verify_by_handshake(
         await asyncio.sleep(REBOOT_WAIT_SEC)
         try:
             await conn.ensure_connected()
-        except BleBootloaderMode:
+        except BleBootloaderMode as err:
             if attempt == VERIFY_ATTEMPTS:
-                raise RecoveryError("the timer is still in its bootloader after install")
-        except (BleHandshakeError, BleNotConnectable, BleakError, asyncio.TimeoutError, OSError) as err:
+                raise RecoveryError("the timer is still in its bootloader after install") from err
+        except (TimeoutError, BleHandshakeError, BleNotConnectable, BleakError, OSError) as err:
             _LOGGER.debug("%s: post-install check %d failed: %s", device.mac, attempt, err)
         else:
             device._mark_reached()
@@ -303,7 +304,7 @@ async def _verify_by_gatt(hass: HomeAssistant, mac: str, version: int, notify: N
         await asyncio.sleep(REBOOT_WAIT_SEC)
         try:
             client = await _connect(hass, mac)
-        except (RecoveryError, BleakError, asyncio.TimeoutError, OSError) as err:
+        except (TimeoutError, RecoveryError, BleakError, OSError) as err:
             _LOGGER.debug("%s: post-install check %d failed: %s", mac, attempt, err)
             continue
         try:

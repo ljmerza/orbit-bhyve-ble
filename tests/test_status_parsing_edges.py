@@ -6,9 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from orbit_bhyve.devices import mesh
-from orbit_bhyve.devices import protobuf as pb
-from orbit_bhyve.devices import status as rx
+from orbit_bhyve.devices import mesh, protobuf as pb, status as rx
 
 V, B = pb._pb_field_varint, pb._pb_field_bytes
 

@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import abc
 import asyncio
-import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+import logging
 from typing import TYPE_CHECKING, Any
 
 from ..connection import BHyveBleConnection
@@ -337,7 +337,7 @@ class BHyveBleDeviceBase(abc.ABC):
     # locks the B-hyve app out for the duration. Set by the per-device switch.
     flow_gen1_enabled: bool = False
 
-    def on_watering_finished(self) -> None:
+    def on_watering_finished(self) -> None:  # noqa: B027  # optional hook, no-op by default
         """Called when a run ends by any route, including the coordinator's
         wall-clock auto-close. Default no-op; classes holding run-scoped
         resources override it to let go of them."""
@@ -427,10 +427,10 @@ class BHyveBleDeviceBase(abc.ABC):
             self._api_lock_var = asyncio.Lock()
         return self._api_lock_var
 
-    async def async_setup(self) -> None:
+    async def async_setup(self) -> None:  # noqa: B027  # optional hook, no-op by default
         """Hook for device classes that want pre-warming. Default: no-op."""
 
-    async def async_manual_sync(self) -> None:
+    async def async_manual_sync(self) -> None:  # noqa: B027  # optional hook, no-op by default
         """Extra work for an explicit Sync-button press, run before the
         coordinator refresh. Default no-op: classes whose refresh_state already
         connects (protobuf's #15 read) need nothing more. The mesh classes,
@@ -457,7 +457,7 @@ class BHyveBleDeviceBase(abc.ABC):
         socket is torn down between operations, so "reachable" means the last
         reach succeeded — not that a socket is open right now."""
         self.state.is_connected = True
-        self.state.last_successful_poll = datetime.now(timezone.utc)
+        self.state.last_successful_poll = datetime.now(UTC)
         self.state.consecutive_timeouts = 0
 
     def _mark_unreachable(self) -> None:
@@ -465,7 +465,7 @@ class BHyveBleDeviceBase(abc.ABC):
         self.state.is_connected = False
         self.state.consecutive_timeouts += 1
 
-    async def _post_handshake(self, conn: BHyveBleConnection) -> None:
+    async def _post_handshake(self, conn: BHyveBleConnection) -> None:  # noqa: B027  # optional hook, no-op by default
         """Override to send per-class init frames after the AES handshake."""
 
     def _observe_plaintext(self, pt: bytes) -> None:
@@ -542,7 +542,7 @@ class BHyveBleDeviceBase(abc.ABC):
                 self.mac, pt[5:12].hex(), counts, duration,
             )
             return
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         self.state.seconds_remaining = remaining
         if self.state.active_zone is None:
             self.state.active_zone = 1  # mesh HT25 is single-station
@@ -592,7 +592,7 @@ class BHyveBleDeviceBase(abc.ABC):
         return info.rssi if info is not None else None
 
     def _stamp_command(self, label: str, n_notifs: int) -> None:
-        self.state.last_command_at = datetime.now(timezone.utc)
+        self.state.last_command_at = datetime.now(UTC)
         self.state.last_command_label = label
         self.state.notifications_last_cmd = n_notifs
 

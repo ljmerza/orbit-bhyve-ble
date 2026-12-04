@@ -1,0 +1,18 @@
+# Python 3.12, not 3.13: HA 2024.6.0, the floor in hacs.json, runs on 3.12, so
+# no fix may assume a newer interpreter.
+target-version = "py312"
+line-length = 100
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+# Long lines are left to review; the code base wraps near 100 but not strictly.
+ignore = ["E501"]
+
+[lint.isort]
+# Home Assistant's import style: homeassistant in its own section after
+# third-party packages, imports sorted within each section. orbit_bhyve is the
+# name tests/conftest.py gives the integration for the HA-less suite, and
+# ha_common the HA-driven tests' shared helpers; both are this repo's own code.
+force-sort-within-sections = true
+combine-as-imports = true
+known-first-party = ["homeassistant", "custom_components", "orbit_bhyve", "ha_common"]

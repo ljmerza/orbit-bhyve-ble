@@ -17,9 +17,7 @@ import pytest
 pytest.importorskip("homeassistant")
 
 from homeassistant.exceptions import HomeAssistantError  # noqa: E402
-
 from orbit_bhyve import binary_sensor, number, select, sensor, switch  # noqa: E402
-from orbit_bhyve.const import DOMAIN  # noqa: E402
 from orbit_bhyve.coordinator import BHyveDeviceCoordinator, EntryRuntime  # noqa: E402
 from orbit_bhyve.devices.base import FaultStatus  # noqa: E402
 from orbit_bhyve.devices.ht25 import BHyveHT25Device  # noqa: E402

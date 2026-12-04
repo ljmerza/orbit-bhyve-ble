@@ -7,19 +7,17 @@ The ids are unchanged, so existing entities keep their registry entries.
 from __future__ import annotations
 
 from collections.abc import Awaitable
-from typing import TypeVar
 
 from bleak.exc import BleakError
+
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC, DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
+from .connection import BleHandshakeError, BleNotConnectable
 from .const import DOMAIN
 from .coordinator import BHyveDeviceCoordinator
-from .connection import BleHandshakeError, BleNotConnectable
 from .devices import DeviceState
-
-_T = TypeVar("_T")
 
 # What a BLE round-trip raises on a marginal link. Entity actions turn these
 # into a HomeAssistantError so the caller gets a readable failure, not a
@@ -33,7 +31,7 @@ BLE_ERRORS: tuple[type[Exception], ...] = (
 )
 
 
-async def async_ble_action(name: str, action: str, call: Awaitable[_T]) -> _T:
+async def async_ble_action[T](name: str, action: str, call: Awaitable[T]) -> T:
     """Await a device call, re-raising a BLE failure as a HomeAssistantError."""
     try:
         return await call
@@ -77,7 +75,7 @@ class BHyveEntity(CoordinatorEntity[BHyveDeviceCoordinator]):
         first poll lands."""
         return self.coordinator.data or self.coordinator.device.state
 
-    async def _ble_action(self, action: str, call: Awaitable[_T]) -> _T:
+    async def _ble_action[T](self, action: str, call: Awaitable[T]) -> T:
         return await async_ble_action(self.coordinator.device.name, action, call)
 
     @property

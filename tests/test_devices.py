@@ -9,10 +9,11 @@ or Home Assistant required.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from orbit_bhyve.connection import BHyveBleConnection
 from orbit_bhyve.devices import (
     BHyveHT25ADevice,
     BHyveHT25Device,
@@ -20,13 +21,16 @@ from orbit_bhyve.devices import (
     BHyveHT25G2Device,
     BHyveHT34ADevice,
     UnsupportedModel,
+    protobuf as pb,
     resolve_device_class,
+    status as rx,
 )
-from orbit_bhyve.connection import BHyveBleConnection
-from orbit_bhyve.devices import protobuf as pb
-from orbit_bhyve.devices import status as rx
 from orbit_bhyve.devices.base import DeviceState, _mv_to_pct
-from orbit_bhyve.devices.protobuf import BHyveProtobufDevice
+from orbit_bhyve.devices.protobuf import (
+    BHyveProtobufDevice,
+    _build_set_timer_mode_pb,
+    _build_start_pb,
+)
 
 
 @pytest.mark.parametrize(
@@ -218,7 +222,7 @@ def test_stop_confirms_via_status_poll_when_reply_lacks_status():
     # The device answers a stop with a bare #30 ack (no #16), so the stop send
     # alone can't confirm; the #15{} poll returns idle and closes the valve.
     dev = _make_device(is_watering=True, active_zone=1, seconds_remaining=600)
-    dev.state.expected_off_at = datetime.now(timezone.utc) + timedelta(minutes=10)
+    dev.state.expected_off_at = datetime.now(UTC) + timedelta(minutes=10)
     dev.connection = _FakeConn(dev, on_status=_status_frame(1), on_command=None)
 
     ok = asyncio.run(dev.stop_watering())
@@ -233,15 +237,15 @@ def test_stop_confirms_immediately_via_stop_ack():
     # If the stop command response contains the #30 stop command acknowledgment,
     # it must confirm the stop immediately and bypass/skip needing status poll confirmations.
     dev = _make_device(is_watering=True, active_zone=1, seconds_remaining=600)
-    dev.state.expected_off_at = datetime.now(timezone.utc) + timedelta(minutes=10)
-    
+    dev.state.expected_off_at = datetime.now(UTC) + timedelta(minutes=10)
+
     stop_ack = pb._pb_field_bytes(30, b"\x08\x01")
     stop_ack_frame = pb._build_message(stop_ack)
-    
+
     dev.connection = _FakeConn(dev, on_status=None, on_command=stop_ack_frame)
-    
+
     ok = asyncio.run(dev.stop_watering())
-    
+
     assert ok is True
     assert dev.state.is_watering is False
     assert dev.state.expected_off_at is None
@@ -661,7 +665,7 @@ def test_device_state_health_metrics():
     state = DeviceState()
     assert state.last_successful_poll is None
     assert state.consecutive_timeouts == 0
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     state.last_successful_poll = now
     state.consecutive_timeouts += 1
     assert state.last_successful_poll == now
@@ -756,7 +760,7 @@ def test_recovers_status_via_rain_delay_noop_when_15_ignored():
 def test_status_recovery_noop_never_wipes_active_rain_delay():
     # The #16-eliciting write must RE-ASSERT an active rain delay (a no-op), never
     # send a bare clear that would silently cancel it.
-    ends = datetime.now(timezone.utc) + timedelta(hours=1)
+    ends = datetime.now(UTC) + timedelta(hours=1)
     dev = _make_device(is_watering=False, rain_delay_minutes=60, rain_delay_ends=ends)
     frame = pb._build_message(dev._noop_rain_delay_pb())
     rd = rx.pb_parse(rx._pb_field(rx.pb_parse(rx.decode_inner(frame)), 17))
@@ -790,7 +794,7 @@ def _handshaken_conn(reply_header: bytes | None = rx.MSG_HEADER) -> tuple[BHyveB
 def _frame_decrypting_to(conn: BHyveBleConnection, pt: bytes, ctr: int) -> bytes:
     """Build an RX frame that conn.decrypt() (at rx_ctr==ctr) recovers to `pt`."""
     ks, _ = conn._aes_keystream(ctr, (len(pt) + 15) // 16)
-    ct = bytes(b ^ k for b, k in zip(pt, ks[: len(pt)]))
+    ct = bytes(b ^ k for b, k in zip(pt, ks[: len(pt)], strict=True))
     return bytes([conn._frame_magic, len(ct)]) + ct + b"\x00\x00"
 
 
@@ -848,7 +852,7 @@ def test_ensure_connected_does_not_multiply_retries(monkeypatch):
     import types as _types
 
     from orbit_bhyve import connection as conn_mod
-    from orbit_bhyve.connection import BleHandshakeError, OPEN_MAX_ATTEMPTS
+    from orbit_bhyve.connection import OPEN_MAX_ATTEMPTS, BleHandshakeError
 
     # Stub the function-local HA bluetooth import so _open resolves a device.
     for name in ("homeassistant", "homeassistant.components",
@@ -1122,7 +1126,7 @@ def test_mesh_passive_poll_does_not_clobber_connected():
     # Reached before and the last reach succeeded: the poll stays passive.
     dev.state = DeviceState(
         is_connected=True,
-        last_successful_poll=datetime.now(timezone.utc) - timedelta(minutes=5),
+        last_successful_poll=datetime.now(UTC) - timedelta(minutes=5),
     )
 
     class _DownConn:
@@ -1139,8 +1143,6 @@ def test_mesh_passive_poll_does_not_clobber_connected():
 # Hardware facts (2026-09-14, see docs/ble-reliability-and-behavior.md "HT25A-0001
 # fw0098 quirks"): the shared STOP frame (manualMode{}) (re)starts a 1800 s run
 # on this unit, offMode stops it, and the requested runTimeSec is ignored.
-
-from orbit_bhyve.devices.protobuf import _build_set_timer_mode_pb, _build_start_pb
 
 _OFF_PB = _build_set_timer_mode_pb(0)
 _AUTO_PB = _build_set_timer_mode_pb(1)
@@ -1439,6 +1441,7 @@ def test_valve_close_and_open_raise_on_failure():
     # The valve entity needs Home Assistant; the bare `Tests` CI job doesn't install it.
     pytest.importorskip("homeassistant")
     from types import SimpleNamespace
+
     from homeassistant.exceptions import HomeAssistantError
     from orbit_bhyve.valve import BHyveZoneValve
 

@@ -11,8 +11,8 @@ hardware-verified. Kept HA-free so the test suite runs without Home Assistant.
 """
 from __future__ import annotations
 
-import struct
 from dataclasses import dataclass
+import struct
 
 from .base import FaultStatus
 

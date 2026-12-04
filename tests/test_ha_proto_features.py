@@ -14,8 +14,9 @@ import pytest
 
 pytest.importorskip("homeassistant")
 
-from homeassistant.exceptions import HomeAssistantError  # noqa: E402
+from datetime import UTC
 
+from homeassistant.exceptions import HomeAssistantError  # noqa: E402
 from orbit_bhyve.button import BHyveRunProgramButton  # noqa: E402
 from orbit_bhyve.coordinator import BHyveDeviceCoordinator  # noqa: E402
 from orbit_bhyve.devices.base import DeviceState, ProgramSummary  # noqa: E402
@@ -171,7 +172,7 @@ def test_skip_zone_button_available_only_while_watering():
 # --- Firmware version (#23 DeviceInfo) -----------------------------------------
 
 def test_firmware_version_sensor():
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from orbit_bhyve.devices.base import DeviceInfoReport
     from orbit_bhyve.sensor import BHyveFirmwareVersionSensor
@@ -183,7 +184,7 @@ def test_firmware_version_sensor():
         fw_version="0111", hw_version="HT25G2-0001", num_stations=1,
         bootloader_version=5, ble_bootloader_version=3, ble_app_version=7,
     )
-    device.state.device_info_at = datetime(2026, 10, 11, tzinfo=timezone.utc)
+    device.state.device_info_at = datetime(2026, 10, 11, tzinfo=UTC)
     assert sensor.native_value == "0111"
     assert sensor.extra_state_attributes == {
         "hardware_version": "HT25G2-0001",

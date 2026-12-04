@@ -10,12 +10,11 @@ from __future__ import annotations
 
 import asyncio
 
-import pytest
 from bleak.exc import BleakError
+import pytest
 
 from orbit_bhyve.connection import BHyveBleConnection
-from orbit_bhyve.devices import protobuf as tx
-from orbit_bhyve.devices import status as rx
+from orbit_bhyve.devices import protobuf as tx, status as rx
 from orbit_bhyve.devices.base import (
     MAX_PROGRAM_NAME_BYTES,
     DeviceState,
@@ -25,7 +24,6 @@ from orbit_bhyve.devices.base import (
     validate_program_name,
 )
 from orbit_bhyve.devices.ht25g2 import BHyveHT25G2Device
-
 
 # --- builder byte references (W0 hardware-verified; same as the CLI) --------
 
@@ -189,7 +187,7 @@ def test_send_stream_reassembles_message_split_across_frames():
     # Encrypt the whole plaintext stream as one CTR run at the conn's rx_ctr, then
     # chop the ciphertext into outer frames on 16-byte block boundaries.
     ks, _ = conn._aes_keystream(conn._rx_ctr, (len(stream_pt) + 15) // 16)
-    ct = bytes(b ^ k for b, k in zip(stream_pt, ks[:len(stream_pt)]))
+    ct = bytes(b ^ k for b, k in zip(stream_pt, ks[:len(stream_pt)], strict=True))
     frames = []
     for off, nblk in ((0, 1), (16, 3), (64, 99)):  # 1 block, 3 blocks, rest
         chunk = ct[off:off + nblk * 16]

@@ -9,16 +9,14 @@ import pytest
 
 pytest.importorskip("homeassistant")
 
-from homeassistant.core import HomeAssistant  # noqa: E402
-from homeassistant.helpers import device_registry as dr  # noqa: E402
-
 from custom_components.orbit_bhyve.const import DOMAIN  # noqa: E402
 from custom_components.orbit_bhyve.diagnostics import (  # noqa: E402
     async_get_config_entry_diagnostics,
     async_get_device_diagnostics,
 )
-
 from ha_common import G2, KEY, MESH, make_entry, setup  # noqa: E402
+from homeassistant.core import HomeAssistant  # noqa: E402
+from homeassistant.helpers import device_registry as dr  # noqa: E402
 
 pytestmark = pytest.mark.usefixtures("ha_ready")
 

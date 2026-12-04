@@ -12,9 +12,9 @@ CRC-valid frames keeps a momentary counter desync from poisoning state.
 """
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 import logging
 import struct
-from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from .base import DeviceInfoReport, FaultStatus, ProgramSummary
@@ -664,7 +664,7 @@ def apply_status_plaintext(device: BHyveProtobufDevice, pt: bytes) -> None:
                 # mid-run. (#16.#6.#5 counts down correctly on both families, so
                 # in steady state new_off_at holds ~constant; the guard just
                 # bounds anomalies, not the old #6.#7 static-total mis-read.)
-                new_off_at = datetime.now(timezone.utc) + timedelta(seconds=st.seconds_remaining)
+                new_off_at = datetime.now(UTC) + timedelta(seconds=st.seconds_remaining)
                 if (
                     device.state.expected_off_at is None
                     or new_off_at < device.state.expected_off_at - timedelta(seconds=15)
@@ -685,7 +685,7 @@ def apply_status_plaintext(device: BHyveProtobufDevice, pt: bytes) -> None:
         if st.rain_delay_active and st.rain_delay_minutes:
             device.state.rain_delay_minutes = st.rain_delay_minutes
             device.state.rain_delay_ends = (
-                datetime.fromtimestamp(st.rain_delay_expiry, tz=timezone.utc)
+                datetime.fromtimestamp(st.rain_delay_expiry, tz=UTC)
                 if st.rain_delay_expiry
                 else None
             )
@@ -727,7 +727,7 @@ def apply_status_plaintext(device: BHyveProtobufDevice, pt: bytes) -> None:
     if st.next_start_flags is not None:
         device.state.next_start_flags = st.next_start_flags or None
         device.state.next_start_at = (
-            datetime.fromtimestamp(st.next_start_epoch, tz=timezone.utc)
+            datetime.fromtimestamp(st.next_start_epoch, tz=UTC)
             if st.next_start_flags and st.next_start_epoch
             else None
         )

@@ -19,10 +19,10 @@ import getpass
 import json
 import logging
 import os
+from pathlib import Path
 import re
 import sys
 import types
-from pathlib import Path
 
 # Import the integration's modules without its Home Assistant-heavy __init__
 # (same trick as tests/conftest.py).
