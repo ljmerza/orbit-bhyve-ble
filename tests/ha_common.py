@@ -4,7 +4,21 @@ from __future__ import annotations
 from typing import Any
 
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+# The HA test plugin's helpers, re-exported for the test modules. Core's
+# pytest-homeassistant covers HA 2026.11 and later;
+# pytest-homeassistant-custom-component the older releases CI still tests. Same
+# helpers, different package; only one is ever installed.
+try:
+    from pytest_homeassistant.common import (
+        MockConfigEntry,
+        mock_restore_cache_with_extra_data,
+    )
+except ImportError:
+    from pytest_homeassistant_custom_component.common import (
+        MockConfigEntry,
+        mock_restore_cache_with_extra_data,
+    )
 
 from custom_components.orbit_bhyve.const import (
     CONF_DEVICES,

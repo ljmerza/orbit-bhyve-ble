@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-pytest.importorskip("pytest_homeassistant_custom_component")
+pytest.importorskip("homeassistant")
 
 from bleak.exc import BleakError  # noqa: E402
 from homeassistant.core import HomeAssistant  # noqa: E402

@@ -1,5 +1,5 @@
 """Config, reauth, reconfigure, Bluetooth discovery and options flows through
-a real Home Assistant (pytest-homeassistant-custom-component).
+a real Home Assistant (through the HA pytest plugin).
 
 The cloud is a stub: OrbitCloudClient is patched in config_flow.
 """
@@ -10,13 +10,12 @@ from unittest.mock import patch
 
 import pytest
 
-pytest.importorskip("pytest_homeassistant_custom_component")
+pytest.importorskip("homeassistant")
 
 from homeassistant import config_entries  # noqa: E402
 from homeassistant.config_entries import ConfigEntryState  # noqa: E402
 from homeassistant.core import HomeAssistant  # noqa: E402
 from homeassistant.data_entry_flow import FlowResultType  # noqa: E402
-from pytest_homeassistant_custom_component.common import MockConfigEntry  # noqa: E402
 
 from custom_components.orbit_bhyve.cloud import (  # noqa: E402
     CloudAuthError,
@@ -39,7 +38,7 @@ from custom_components.orbit_bhyve.const import (  # noqa: E402
     DOMAIN,
 )
 
-from ha_common import G2, XD, make_entry, setup  # noqa: E402
+from ha_common import G2, XD, MockConfigEntry, make_entry, setup  # noqa: E402
 
 pytestmark = pytest.mark.usefixtures("ha_ready")
 
