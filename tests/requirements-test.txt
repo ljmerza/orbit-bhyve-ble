@@ -5,7 +5,8 @@ pytest>=8.0
 # Runtime deps pulled in transitively by the device/connection modules. The BT
 # stack and cryptography are pinned to what the newest tested Home Assistant
 # (2026.12.0) ships, so this suite never runs a version that no HA has. The HA
-# test jobs in .github/workflows/validate.yaml re-pin these to their own HA.
+# test runs in .github/workflows/ci.yml install requirements_test_min.txt or
+# requirements_test.txt instead, pinned to their own HA.
 bleak==3.0.2
 bleak-retry-connector==4.7.1
 cryptography==50.0.2

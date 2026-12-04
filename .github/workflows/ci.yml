@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 0 * * 0"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    # Switch to @v2 once misc-actions is tagged.
+    uses: ljmerza/misc-actions/.github/workflows/ha-integration-ci.yml@v2
+    with:
+      # "no HA": the suite itself needs no Home Assistant (see
+      # tests/requirements-test.txt), and this run proves that stays true.
+      # The other two add the HA test plugin, which runs tests/test_ha_*.py and
+      # whose autouse fixtures (verify_cleanup, socket blocking, lingering-timer
+      # detection) catch defects the bare suite can't see, at the oldest HA
+      # hacs.json supports and the newest. HA 2024.6 needs Python 3.12: its
+      # bleak and bleak-retry-connector cap it.
+      test-matrix: >-
+        [{"name": "no HA", "requirements-file": "tests/requirements-test.txt", "python-version": "3.13"},
+         {"name": "2024.6.0", "requirements-file": "requirements_test_min.txt", "python-version": "3.12"},
+         {"name": "2026.12.0", "requirements-file": "requirements_test.txt", "python-version": "3.14"}]
+      # Neither HA pins a pre-release, and "allow" (the shared default) would
+      # resolve respx's httpx to a 1.0 dev release on 2026.12.0.
+      prerelease: if-necessary-or-explicit
+      # Quality scale strict-typing, with the settings in mypy.ini. Against the
+      # newest HA: services.py and config_flow.py type their schemas as
+      # probatio, which older releases don't ship.
+      mypy: true
+      mypy-requirements-file: requirements_test.txt
+      mypy-extra-packages: mypy==2.4.1
+    secrets: inherit

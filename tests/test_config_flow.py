@@ -6,7 +6,7 @@ unique_id. So a device bought after setup was unreachable without deleting the
 entry. These tests pin the flow that fixes it.
 
 config_flow.py imports Home Assistant at module level, so this module is skipped
-in the HA-less `tests` job and exercised by `tests-ha`. The flow handler is
+in the "no HA" test run and exercised by the HA ones. The flow handler is
 driven DIRECTLY rather than through the flow manager: async_show_form and
 async_abort are pure dict builders, so a fake hass plus a hand-set context is
 enough — and it keeps the asyncio.run()-in-a-sync-test style used elsewhere in

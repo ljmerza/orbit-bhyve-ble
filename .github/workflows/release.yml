@@ -1,0 +1,26 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    permissions:
+      contents: write
+    # Switch to @v2 once misc-actions is tagged.
+    uses: ljmerza/misc-actions/.github/workflows/ha-integration-release.yml@v2
+    with:
+      # Same runs as ci.yml.
+      test-matrix: >-
+        [{"name": "no HA", "requirements-file": "tests/requirements-test.txt", "python-version": "3.13"},
+         {"name": "2024.6.0", "requirements-file": "requirements_test_min.txt", "python-version": "3.12"},
+         {"name": "2026.12.0", "requirements-file": "requirements_test.txt", "python-version": "3.14"}]
+      prerelease: if-necessary-or-explicit

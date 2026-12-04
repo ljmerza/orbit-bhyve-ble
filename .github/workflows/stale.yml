@@ -10,4 +10,4 @@ permissions:
 
 jobs:
   stale:
-    uses: ljmerza/misc-actions/.github/workflows/stale-issues.yml@main
+    uses: ljmerza/misc-actions/.github/workflows/stale-issues.yml@v2

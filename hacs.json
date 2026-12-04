@@ -2,5 +2,7 @@
   "name": "Orbit B-Hyve BLE",
   "render_readme": true,
   "homeassistant": "2024.6.0",
-  "country": ["US"]
+  "country": ["US"],
+  "zip_release": true,
+  "filename": "orbit_bhyve.zip"
 }

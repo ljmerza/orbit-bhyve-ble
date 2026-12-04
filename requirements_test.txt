@@ -1,0 +1,9 @@
+# Newest Home Assistant the HA-driven tests (tests/test_ha_*.py) run against:
+# 2026.12.0. From 2026.11 core publishes the test plugin itself as
+# pytest-homeassistant, versioned like HA. Those tests set up the real
+# bluetooth component; the plugin's bluetooth extra brings its and usb's
+# requirements except bleak and dbus-fast, pinned here to what that release
+# declares. CI's mypy job installs this file as well.
+pytest-homeassistant[bluetooth]==2026.12.0
+bleak==3.0.2
+dbus-fast==5.2.0
