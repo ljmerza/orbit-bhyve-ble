@@ -35,15 +35,15 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      # Quality scale strict-typing, with the settings in mypy.ini. Pinned to a
-      # recent Home Assistant rather than the 2025.1.4 the HA test job uses:
+      # Quality scale strict-typing, with the settings in mypy.ini. Pinned to the
+      # newest Home Assistant the tests run against, not the 2024.6.0 floor:
       # services.py and config_flow.py type their schemas as probatio, which
       # older releases don't ship.
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
       - name: Install
-        run: pip install homeassistant==2026.10.4 mypy==2.4.1
+        run: pip install homeassistant==2026.12.0 mypy==2.4.1
       - name: mypy --strict
         run: mypy
 

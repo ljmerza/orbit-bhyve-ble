@@ -120,4 +120,4 @@ rules:
   strict-typing:
     status: done
     comment: |
-      mypy --strict (mypy.ini) runs in CI against homeassistant 2026.10.4.
+      mypy --strict (mypy.ini) runs in CI against homeassistant 2026.12.0.
