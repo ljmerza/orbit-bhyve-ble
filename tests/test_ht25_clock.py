@@ -71,7 +71,9 @@ def test_init_bind_and_rebind_stamp_the_time_each_is_sent(monkeypatch, cls):
     conn = _Conn()
     asyncio.run(_dev(cls)._post_handshake(conn))
 
-    clock = lambda t: t.to_bytes(4, "little") + (-240).to_bytes(2, "little", signed=True)
+    def clock(t):
+        return t.to_bytes(4, "little") + (-240).to_bytes(2, "little", signed=True)
+
     assert conn.writes == [
         MESH + bytes([0x81, 0x05, 0x40]) + clock(t0),
         MESH + bytes([0x02, 0x02, 0x40, 0x00]),

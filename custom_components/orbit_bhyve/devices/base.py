@@ -337,7 +337,7 @@ class BHyveBleDeviceBase(abc.ABC):
     # locks the B-hyve app out for the duration. Set by the per-device switch.
     flow_gen1_enabled: bool = False
 
-    def on_watering_finished(self) -> None:
+    def on_watering_finished(self) -> None:  # noqa: B027  # optional hook, no-op by default
         """Called when a run ends by any route, including the coordinator's
         wall-clock auto-close. Default no-op; classes holding run-scoped
         resources override it to let go of them."""
@@ -427,10 +427,10 @@ class BHyveBleDeviceBase(abc.ABC):
             self._api_lock_var = asyncio.Lock()
         return self._api_lock_var
 
-    async def async_setup(self) -> None:
+    async def async_setup(self) -> None:  # noqa: B027  # optional hook, no-op by default
         """Hook for device classes that want pre-warming. Default: no-op."""
 
-    async def async_manual_sync(self) -> None:
+    async def async_manual_sync(self) -> None:  # noqa: B027  # optional hook, no-op by default
         """Extra work for an explicit Sync-button press, run before the
         coordinator refresh. Default no-op: classes whose refresh_state already
         connects (protobuf's #15 read) need nothing more. The mesh classes,
@@ -465,7 +465,7 @@ class BHyveBleDeviceBase(abc.ABC):
         self.state.is_connected = False
         self.state.consecutive_timeouts += 1
 
-    async def _post_handshake(self, conn: BHyveBleConnection) -> None:
+    async def _post_handshake(self, conn: BHyveBleConnection) -> None:  # noqa: B027  # optional hook, no-op by default
         """Override to send per-class init frames after the AES handshake."""
 
     def _observe_plaintext(self, pt: bytes) -> None:

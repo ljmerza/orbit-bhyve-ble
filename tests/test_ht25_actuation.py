@@ -209,4 +209,4 @@ def test_mesh_address_needs_a_mesh_id():
     dev = _dev()
     dev.mesh_device_id = None
     with pytest.raises(RuntimeError, match="mesh_device_id missing"):
-        dev.mesh_address
+        _ = dev.mesh_address

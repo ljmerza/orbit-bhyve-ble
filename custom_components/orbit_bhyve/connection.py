@@ -489,7 +489,7 @@ class BHyveBleConnection:
     def _aes_xor(self, counter: int, plaintext: bytes) -> tuple[bytes, int]:
         n_blocks = (len(plaintext) + 15) // 16
         keystream, next_ctr = self._aes_keystream(counter, n_blocks)
-        return bytes(b ^ k for b, k in zip(plaintext, keystream[:len(plaintext)])), next_ctr
+        return bytes(b ^ k for b, k in zip(plaintext, keystream[:len(plaintext)], strict=True)), next_ctr
 
     def encrypt(self, plaintext: bytes) -> bytes:
         if self._iv is None:

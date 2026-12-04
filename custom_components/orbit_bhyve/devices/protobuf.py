@@ -23,7 +23,7 @@ import functools
 import logging
 import struct
 import time
-from typing import Any, Concatenate, ParamSpec, TypeVar
+from typing import Any, Concatenate
 
 from bleak.exc import BleakError
 
@@ -49,13 +49,9 @@ from .status import (
 _LOGGER = logging.getLogger(__name__)
 
 
-_P = ParamSpec("_P")
-_D = TypeVar("_D", bound="BHyveProtobufDevice")
-
-
-def _ble_write_guard(
-    method: Callable[Concatenate[_D, _P], Coroutine[Any, Any, bool]],
-) -> Callable[Concatenate[_D, _P], Coroutine[Any, Any, bool]]:
+def _ble_write_guard[D: BHyveProtobufDevice, **P](
+    method: Callable[Concatenate[D, P], Coroutine[Any, Any, bool]],
+) -> Callable[Concatenate[D, P], Coroutine[Any, Any, bool]]:
     """Make a bool-returning BLE write method fail gracefully on a marginal link.
 
     A CTR-desync self-heal tears the session down mid-sequence (its disconnect is
@@ -68,7 +64,7 @@ def _ble_write_guard(
     The method's own try/finally has already run its disconnect by the time we
     catch here."""
     @functools.wraps(method)
-    async def _wrapped(self: _D, /, *args: _P.args, **kwargs: _P.kwargs) -> bool:
+    async def _wrapped(self: D, /, *args: P.args, **kwargs: P.kwargs) -> bool:
         try:
             return await method(self, *args, **kwargs)
         except (TimeoutError, BleakError) as err:

@@ -26,7 +26,11 @@ from orbit_bhyve.devices import (
     status as rx,
 )
 from orbit_bhyve.devices.base import DeviceState, _mv_to_pct
-from orbit_bhyve.devices.protobuf import BHyveProtobufDevice
+from orbit_bhyve.devices.protobuf import (
+    BHyveProtobufDevice,
+    _build_set_timer_mode_pb,
+    _build_start_pb,
+)
 
 
 @pytest.mark.parametrize(
@@ -790,7 +794,7 @@ def _handshaken_conn(reply_header: bytes | None = rx.MSG_HEADER) -> tuple[BHyveB
 def _frame_decrypting_to(conn: BHyveBleConnection, pt: bytes, ctr: int) -> bytes:
     """Build an RX frame that conn.decrypt() (at rx_ctr==ctr) recovers to `pt`."""
     ks, _ = conn._aes_keystream(ctr, (len(pt) + 15) // 16)
-    ct = bytes(b ^ k for b, k in zip(pt, ks[: len(pt)]))
+    ct = bytes(b ^ k for b, k in zip(pt, ks[: len(pt)], strict=True))
     return bytes([conn._frame_magic, len(ct)]) + ct + b"\x00\x00"
 
 
@@ -1139,8 +1143,6 @@ def test_mesh_passive_poll_does_not_clobber_connected():
 # Hardware facts (2026-09-14, see docs/ble-reliability-and-behavior.md "HT25A-0001
 # fw0098 quirks"): the shared STOP frame (manualMode{}) (re)starts a 1800 s run
 # on this unit, offMode stops it, and the requested runTimeSec is ignored.
-
-from orbit_bhyve.devices.protobuf import _build_set_timer_mode_pb, _build_start_pb
 
 _OFF_PB = _build_set_timer_mode_pb(0)
 _AUTO_PB = _build_set_timer_mode_pb(1)

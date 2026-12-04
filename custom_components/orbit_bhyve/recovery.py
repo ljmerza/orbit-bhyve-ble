@@ -285,9 +285,9 @@ async def _verify_by_handshake(
         await asyncio.sleep(REBOOT_WAIT_SEC)
         try:
             await conn.ensure_connected()
-        except BleBootloaderMode:
+        except BleBootloaderMode as err:
             if attempt == VERIFY_ATTEMPTS:
-                raise RecoveryError("the timer is still in its bootloader after install")
+                raise RecoveryError("the timer is still in its bootloader after install") from err
         except (TimeoutError, BleHandshakeError, BleNotConnectable, BleakError, OSError) as err:
             _LOGGER.debug("%s: post-install check %d failed: %s", device.mac, attempt, err)
         else:

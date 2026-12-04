@@ -82,7 +82,8 @@ def cloud() -> Any:
 
 
 def _ble_device(address: str, name: str | None) -> Any:
-    """Older bleak (HA 2025.1) requires rssi; newer deprecates passing it."""
+    """bleak before 1.0 (0.22.1 at the HA 2024.6.0 floor) requires rssi; 1.0
+    dropped it, and later releases only warn about extra arguments."""
     import inspect
 
     from bleak.backends.device import BLEDevice
