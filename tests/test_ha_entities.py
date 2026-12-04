@@ -8,8 +8,8 @@ import pytest
 
 pytest.importorskip("homeassistant")
 
-from custom_components.orbit_bhyve.devices.base import ProgramSummary  # noqa: E402
-from ha_common import (  # noqa: E402
+from custom_components.orbit_bhyve.devices.base import ProgramSummary
+from ha_common import (
     G2,
     MESH,
     XD,
@@ -17,8 +17,8 @@ from ha_common import (  # noqa: E402
     mock_restore_cache_with_extra_data,
     setup,
 )
-from homeassistant.core import HomeAssistant, State  # noqa: E402
-from homeassistant.exceptions import HomeAssistantError  # noqa: E402
+from homeassistant.core import HomeAssistant, State
+from homeassistant.exceptions import HomeAssistantError
 
 pytestmark = pytest.mark.usefixtures("ha_ready")
 

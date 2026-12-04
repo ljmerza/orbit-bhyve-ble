@@ -11,8 +11,8 @@ import pytest
 
 pytest.importorskip("homeassistant")
 
-from orbit_bhyve.devices.base import DeviceState, ProgramSummary  # noqa: E402
-from orbit_bhyve.sensor import (  # noqa: E402
+from orbit_bhyve.devices.base import DeviceState, ProgramSummary
+from orbit_bhyve.sensor import (
     BHyveBatteryVoltageSensor,
     BHyveGen1WaterUsedSensor,
     BHyveRssiSensor,

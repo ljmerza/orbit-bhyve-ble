@@ -8,17 +8,17 @@ import pytest
 
 pytest.importorskip("homeassistant")
 
-from bleak.exc import BleakError  # noqa: E402
+from bleak.exc import BleakError
 
-from custom_components.orbit_bhyve.const import DOMAIN  # noqa: E402
-from custom_components.orbit_bhyve.devices.base import ProgramSummary  # noqa: E402
-from custom_components.orbit_bhyve.devices.ht25 import BHyveHT25Device  # noqa: E402
-from custom_components.orbit_bhyve.devices.protobuf import BHyveProtobufDevice  # noqa: E402
-from ha_common import G2, MESH, XD, make_entry, record, setup  # noqa: E402
-from homeassistant.core import HomeAssistant  # noqa: E402
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError  # noqa: E402
-from homeassistant.helpers import device_registry as dr  # noqa: E402
-from homeassistant.setup import async_setup_component  # noqa: E402
+from custom_components.orbit_bhyve.const import DOMAIN
+from custom_components.orbit_bhyve.devices.base import ProgramSummary
+from custom_components.orbit_bhyve.devices.ht25 import BHyveHT25Device
+from custom_components.orbit_bhyve.devices.protobuf import BHyveProtobufDevice
+from ha_common import G2, MESH, XD, make_entry, record, setup
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.setup import async_setup_component
 
 pytestmark = pytest.mark.usefixtures("ha_ready")
 

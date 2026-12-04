@@ -18,11 +18,11 @@ import pytest
 
 pytest.importorskip("homeassistant")
 
-from homeassistant.exceptions import HomeAssistantError  # noqa: E402
-from orbit_bhyve.coordinator import BHyveDeviceCoordinator  # noqa: E402
-from orbit_bhyve.number import BHyveRainDelayNumber  # noqa: E402
-from orbit_bhyve.select import BHyveRainDelaySelect  # noqa: E402
-from orbit_bhyve.switch import (  # noqa: E402
+from homeassistant.exceptions import HomeAssistantError
+from orbit_bhyve.coordinator import BHyveDeviceCoordinator
+from orbit_bhyve.number import BHyveRainDelayNumber
+from orbit_bhyve.select import BHyveRainDelaySelect
+from orbit_bhyve.switch import (
     BHyveAutomaticWateringSwitch,
     BHyveProgramEnableSwitch,
 )

@@ -14,13 +14,13 @@ import pytest
 
 pytest.importorskip("homeassistant")
 
-from homeassistant.config_entries import ConfigEntryState  # noqa: E402
-from homeassistant.exceptions import HomeAssistantError  # noqa: E402
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.exceptions import HomeAssistantError
 from orbit_bhyve import (
-    firmware as fw,  # noqa: E402
-    recovery as rc,  # noqa: E402
+    firmware as fw,
+    recovery as rc,
 )
-from orbit_bhyve.const import CONF_EMAIL, CONF_PASSWORD, DOMAIN  # noqa: E402
+from orbit_bhyve.const import CONF_EMAIL, CONF_PASSWORD, DOMAIN
 
 IMAGE = b"known-good-image"
 
