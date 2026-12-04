@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-pytest.importorskip("pytest_homeassistant_custom_component")
+pytest.importorskip("homeassistant")
 
 from homeassistant.core import HomeAssistant  # noqa: E402
 from homeassistant.helpers import device_registry as dr  # noqa: E402

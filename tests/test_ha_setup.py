@@ -1,6 +1,6 @@
 """Entry setup, unload and the device list changing under a loaded entry.
 
-Runs a real Home Assistant (pytest-homeassistant-custom-component) with BLE
+Runs a real Home Assistant (through the HA pytest plugin) with BLE
 polls stubbed out by the `ha_ready` fixture in conftest.py.
 """
 from __future__ import annotations
@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 
-pytest.importorskip("pytest_homeassistant_custom_component")
+pytest.importorskip("homeassistant")
 
 from homeassistant.config_entries import ConfigEntryState  # noqa: E402
 from homeassistant.core import HomeAssistant  # noqa: E402
@@ -17,7 +17,6 @@ from homeassistant.helpers import device_registry as dr  # noqa: E402
 from homeassistant.helpers import entity_registry as er  # noqa: E402
 from homeassistant.helpers import issue_registry as ir  # noqa: E402
 from homeassistant.setup import async_setup_component  # noqa: E402
-from pytest_homeassistant_custom_component.common import MockConfigEntry  # noqa: E402
 
 from custom_components.orbit_bhyve.const import (  # noqa: E402
     CONF_DEFAULT_DURATION,
@@ -27,7 +26,15 @@ from custom_components.orbit_bhyve.const import (  # noqa: E402
     DOMAIN,
 )
 
-from ha_common import G2, MESH, XD, make_entry, record, setup  # noqa: E402
+from ha_common import (  # noqa: E402
+    G2,
+    MESH,
+    XD,
+    MockConfigEntry,
+    make_entry,
+    record,
+    setup,
+)
 
 pytestmark = pytest.mark.usefixtures("ha_ready")
 

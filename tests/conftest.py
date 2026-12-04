@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import sys
 import types
+from importlib.util import find_spec
 from pathlib import Path
 
 _CC = Path(__file__).resolve().parent.parent / "custom_components"
@@ -23,15 +24,14 @@ if "orbit_bhyve" not in sys.modules:
 
 
 # ─── Home Assistant fixtures (HA-driven tests only) ──────────────────────────
-# Defined only when pytest-homeassistant-custom-component is installed, so the
-# HA-less job keeps collecting nothing but the shim above. HA-driven modules
-# import the integration as custom_components.orbit_bhyve (pytest.ini puts the
-# repo root on sys.path), the way Home Assistant loads it.
-try:
-    import pytest_homeassistant_custom_component  # noqa: F401
-except ImportError:  # pragma: no cover - HA-less job
-    pass
-else:
+# Defined only when an HA test plugin is installed (pytest-homeassistant from HA
+# 2026.11, pytest-homeassistant-custom-component before that), so the HA-less
+# job keeps collecting nothing but the shim above. HA-driven modules import the
+# integration as custom_components.orbit_bhyve (pytest.ini puts the repo root
+# on sys.path), the way Home Assistant loads it.
+if find_spec("pytest_homeassistant") or find_spec(
+    "pytest_homeassistant_custom_component"
+):
     from collections.abc import Generator
     from unittest.mock import patch
 
