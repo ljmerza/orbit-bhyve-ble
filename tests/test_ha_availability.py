@@ -187,6 +187,40 @@ async def test_follows_bluetooth_presence(
     assert bluetooth.unsubscribed == 2
 
 
+async def test_a_held_link_keeps_it_available(
+    hass: HomeAssistant, bluetooth: Any
+) -> None:
+    """A connected timer stops advertising, so the stack drops it mid-session.
+
+    A gen1 watering run holds the link open for the whole run to stream flow
+    samples; a few minutes in, Home Assistant's Bluetooth no longer has a
+    recent advertisement and reports the timer gone. The live link proves it
+    isn't.
+    """
+    entry = make_entry([MESH])
+    await setup(hass, entry)
+    coord = entry.runtime_data.coordinators["mesh"]
+    connection = coord.device.connection
+    assert connection is not None
+    mac = MESH["mac"]
+    assert _state(hass, "valve.valve_mesh_zone") == "closed"
+
+    class _Linked:
+        is_connected = True
+
+    connection._client = _Linked()  # type: ignore[assignment]
+    bluetooth.gone[mac](None)
+    await hass.async_block_till_done()
+    assert coord.advertising is True
+    assert _state(hass, "valve.valve_mesh_zone") == "closed"
+
+    # Once the link is down, the stack giving up on it counts again.
+    connection._client = None
+    bluetooth.gone[mac](None)
+    await hass.async_block_till_done()
+    assert _state(hass, "valve.valve_mesh_zone") == "unavailable"
+
+
 async def test_advertisement_retries_a_failed_first_poll(
     hass: HomeAssistant, bluetooth: Any
 ) -> None:

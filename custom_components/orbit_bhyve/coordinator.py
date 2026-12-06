@@ -260,6 +260,19 @@ class BHyveDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
 
     @callback
     def _async_on_unavailable(self, service_info: BluetoothServiceInfoBleak) -> None:
+        # A BLE peripheral doesn't advertise while it's connected, so a link we
+        # hold open (a gen1 watering run's flow session lasts the whole run)
+        # ages the timer out of the scanners after a few minutes and the stack
+        # calls this. The live link proves the timer is there: ignore it. If
+        # it really goes away, the failed reaches still take it down.
+        connection = self.device.connection
+        if connection is not None and connection.is_connected:
+            _LOGGER.debug(
+                "%s: Bluetooth stopped hearing advertisements while connected; "
+                "still available",
+                self.device.mac,
+            )
+            return
         self.advertising = False
         self._async_presence_changed()
 
