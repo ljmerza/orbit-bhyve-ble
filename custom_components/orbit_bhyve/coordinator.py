@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, cast
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .const import DEFAULT_POLL_IDLE, DEFAULT_POLL_WATERING, DOMAIN
@@ -45,6 +46,14 @@ UNREACHABLE_AFTER_TIMEOUTS = 3
 # heard the timer, and without this it would sit unavailable for a whole idle
 # interval (15 min by default).
 FIRST_CONTACT_RETRY_SEC = 60
+
+# After Bluetooth reports a timer gone while we held a link to it, how often we
+# look at the link again, and how long the timer gets to advertise once the
+# link is down before it goes unavailable. Matches how long the scanners keep a
+# connectable address they no longer hear (habluetooth's
+# CONNECTABLE_FALLBACK_MAXIMUM_STALE_ADVERTISEMENT_SECONDS), so this is never
+# stricter than the stack itself.
+LINK_DROP_GRACE_SEC = 195
 
 # UpdateFailed only takes translation kwargs from HA 2024.12 on; hacs.json still
 # declares 2024.6, where it is a plain Exception.
@@ -144,10 +153,16 @@ class BHyveDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
         # Whether Home Assistant's Bluetooth stack currently hears the timer.
         # Set by its advertisements (or a successful reach) and cleared when
         # the stack declares it gone, exactly like core's passive Bluetooth
-        # coordinators. See async_start_presence_tracking.
+        # coordinators. See async_start_presence_tracking. While we hold a
+        # link the timer doesn't advertise, so the link counts as hearing it
+        # (see _async_on_unavailable).
         self.advertising = False
         self._last_reach: datetime | None = None
         self._unsub_presence: list[CALLBACK_TYPE] = []
+        # The recheck after an unavailable callback ignored while the link
+        # was up; see _async_recheck_presence.
+        self._unsub_recheck: CALLBACK_TYPE | None = None
+        self._link_seen_down = False
         # First-contact retries, see FIRST_CONTACT_RETRY_SEC.
         self._last_attempt: float | None = None
         self._failed_first_attempts = 0
@@ -214,7 +229,8 @@ class BHyveDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
         integrations go by: a deep-sleeping timer keeps advertising, so a
         quiet poll interval doesn't make it flap, but one that's gone (dead
         batteries, out of range) goes unavailable once the stack gives up on
-        its advertisements.
+        its advertisements. A link we hold open counts as hearing it, since a
+        connected timer doesn't advertise.
         """
         return self.advertising and device_reachable(self.device.state)
 
@@ -244,6 +260,7 @@ class BHyveDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
         for unsub in self._unsub_presence:
             unsub()
         self._unsub_presence = []
+        self._async_cancel_presence_recheck()
 
     async def async_shutdown(self) -> None:
         self._async_stop_presence_tracking()
@@ -253,6 +270,7 @@ class BHyveDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
     def _async_on_advertisement(
         self, service_info: BluetoothServiceInfoBleak, change: BluetoothChange
     ) -> None:
+        self._async_cancel_presence_recheck()
         if not self.advertising:
             self.advertising = True
             self._async_presence_changed()
@@ -263,18 +281,60 @@ class BHyveDeviceCoordinator(DataUpdateCoordinator[DeviceState]):
         # A BLE peripheral doesn't advertise while it's connected, so a link we
         # hold open (a gen1 watering run's flow session lasts the whole run)
         # ages the timer out of the scanners after a few minutes and the stack
-        # calls this. The live link proves the timer is there: ignore it. If
-        # it really goes away, the failed reaches still take it down.
-        connection = self.device.connection
-        if connection is not None and connection.is_connected:
+        # calls this. The live link proves the timer is there: ignore it. The
+        # stack only calls this once per disappearance, so look again after
+        # the link drops (see _async_recheck_presence).
+        if self._link_up():
             _LOGGER.debug(
                 "%s: Bluetooth stopped hearing advertisements while connected; "
                 "still available",
                 self.device.mac,
             )
+            self._link_seen_down = False
+            self._async_schedule_presence_recheck()
             return
+        self._async_gone()
+
+    def _link_up(self) -> bool:
+        connection = self.device.connection
+        return connection is not None and connection.is_connected
+
+    @callback
+    def _async_gone(self) -> None:
         self.advertising = False
         self._async_presence_changed()
+
+    @callback
+    def _async_schedule_presence_recheck(self) -> None:
+        self._async_cancel_presence_recheck()
+        self._unsub_recheck = async_call_later(
+            self.hass, LINK_DROP_GRACE_SEC, self._async_recheck_presence
+        )
+
+    @callback
+    def _async_cancel_presence_recheck(self) -> None:
+        if self._unsub_recheck is not None:
+            self._unsub_recheck()
+            self._unsub_recheck = None
+
+    @callback
+    def _async_recheck_presence(self, _now: datetime) -> None:
+        """Finish an unavailable callback ignored while the link was up.
+
+        An advertisement cancels this: the stack hears the timer again and
+        will call _async_on_unavailable itself if it goes. Without one, the
+        timer gets a full LINK_DROP_GRACE_SEC after the link drops to
+        advertise before it goes unavailable, even with polling disabled.
+        """
+        self._unsub_recheck = None
+        if self._link_up():
+            self._link_seen_down = False
+        elif not self._link_seen_down:
+            self._link_seen_down = True
+        else:
+            self._async_gone()
+            return
+        self._async_schedule_presence_recheck()
 
     @callback
     def _async_presence_changed(self) -> None:
