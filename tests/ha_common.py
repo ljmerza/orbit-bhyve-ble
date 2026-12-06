@@ -12,11 +12,13 @@ from homeassistant.core import HomeAssistant
 try:
     from pytest_homeassistant.common import (
         MockConfigEntry,
+        async_fire_time_changed,
         mock_restore_cache_with_extra_data,
     )
 except ImportError:
     from pytest_homeassistant_custom_component.common import (
         MockConfigEntry,
+        async_fire_time_changed,  # noqa: F401  # re-exported, see above
         mock_restore_cache_with_extra_data,  # noqa: F401  # re-exported, see above
     )
 
