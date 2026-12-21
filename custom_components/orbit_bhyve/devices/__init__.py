@@ -14,6 +14,7 @@ from .ht25_fw0085 import BHyveHT25Fw0085Device
 from .ht25a import BHyveHT25ADevice
 from .ht25g2 import BHyveHT25G2Device
 from .ht34a import BHyveHT34ADevice
+from .wt25g2 import BHyveWT25G2Device
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -27,6 +28,7 @@ __all__ = [
     "BHyveHT25ADevice",
     "BHyveHT25G2Device",
     "BHyveHT34ADevice",
+    "BHyveWT25G2Device",
     "resolve_device_class",
     "build_device",
 ]
@@ -36,6 +38,13 @@ def resolve_device_class(*, hardware: str, firmware: str, type_: str) -> type[BH
     # Hubs (type "bridge") never get here: cloud.discover() drops them and
     # __init__._configured_records skips any an old entry still holds. One
     # that did would land on UnsupportedModel below and be skipped.
+    if (hardware or "").startswith("WT25"):
+        # WT is the mains-powered multi-station sprinkler controller line
+        # (type=sprinkler_timer), unrelated to the HT hose timers despite the
+        # similar model strings. It uses the XD protobuf protocol; see wt25g2.py.
+        # WT25-0001 (Gen1) routes here too, untested, as HT32A/HT34 do for XD.
+        # WT24 is not matched: an older generation with an unknown protocol.
+        return BHyveWT25G2Device
     if (hardware or "").startswith("HT25"):
         # Mesh d7-47 hose timers are the only HT25 devices ever observed
         # reporting the "-0000" hardware suffix — treat that as the
