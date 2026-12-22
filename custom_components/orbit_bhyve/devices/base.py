@@ -592,7 +592,8 @@ class BHyveBleDeviceBase(abc.ABC):
 
         if not self.mac:
             return None
-        info = async_last_service_info(self.hass, self.mac, connectable=True)
+        address = self.connection.ble_address if self.connection is not None else self.mac
+        info = async_last_service_info(self.hass, address, connectable=True)
         return info.rssi if info is not None else None
 
     def _stamp_command(self, label: str, n_notifs: int) -> None:

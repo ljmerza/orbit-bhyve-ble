@@ -1854,6 +1854,19 @@ def test_open_falls_back_to_the_advertised_name_and_caches_it(monkeypatch):
     assert bt.looked_up[0] == "44:67:55:1A:1B:2C", "a later open must use the cache"
 
 
+def test_rssi_reads_the_resolved_ble_address(monkeypatch):
+    """The Wi-Fi MAC never advertises, so signal strength has to be looked up
+    under the resolved address."""
+    bt = _install_bluetooth(monkeypatch, [], {})
+    adverts = {"44:67:55:1A:1B:2C": types.SimpleNamespace(rssi=-61)}
+    bt.async_last_service_info = lambda hass, address, connectable=True: adverts.get(address)
+    dev = object.__new__(BHyveWT25G2Device)
+    dev.hass, dev.mac, dev.connection = None, "44:67:55:0A:1B:2C", _conn(23)
+    assert dev.rssi is None
+    dev.connection._ble_address = "44:67:55:1A:1B:2C"
+    assert dev.rssi == -61
+
+
 def test_open_says_what_it_looked_for_when_nothing_advertises(monkeypatch):
     """The error names the advertised name it looked for."""
     _install_bluetooth(monkeypatch, [_Advert("bhyve_AAAAAA", "11:22:33:44:55:66")], {})

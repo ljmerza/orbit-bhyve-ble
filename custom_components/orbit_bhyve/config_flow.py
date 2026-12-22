@@ -44,6 +44,7 @@ from homeassistant.helpers.selector import (
 )
 
 from .cloud import CloudAuthError, CloudConnectionError, CloudKeyNotFound, OrbitCloudClient
+from .connection import advertised_name_for
 from .const import (
     CONF_DEFAULT_DURATION,
     CONF_DEVICES,
@@ -400,10 +401,22 @@ class BHyveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if entry.data.get(CONF_EMAIL) and entry.data.get(CONF_PASSWORD)
         ]
 
+    def _is_discovered_device(self, record: dict[str, Any]) -> bool:
+        """Whether a cloud record is the device this flow discovered.
+
+        A Wi-Fi-capable controller (WT25) advertises from another address than
+        the MAC the cloud reports, so its advertised name counts too.
+        """
+        mac = (record.get("mac") or "").upper()
+        if not mac:
+            return False
+        name = (self._discovery_name or "").lower()
+        return mac == self._discovery_address or name == advertised_name_for(mac).lower()
+
     async def _async_find_on_accounts(
         self, accounts: list[BHyveConfigEntry], *, use_cache: bool
     ) -> tuple[BHyveConfigEntry, dict[str, Any]] | str | None:
-        """Look the discovered address up on each saved account.
+        """Look the discovered device up on each saved account.
 
         Returns the owning entry and its record, else the last cloud error key,
         else None when every account answered and none has the timer.
@@ -415,10 +428,7 @@ class BHyveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if (error := await self._async_discover(use_cache=use_cache)) is not None:
                 continue
             record = next(
-                (
-                    r for r in self._discovered
-                    if (r.get("mac") or "").upper() == self._discovery_address
-                ),
+                (r for r in self._discovered if self._is_discovered_device(r)),
                 None,
             )
             if record is not None:
@@ -434,12 +444,12 @@ class BHyveConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         # Matches an earlier "Ignore" of this timer (an ignored entry keyed on
         # its address); account entries are keyed on the email instead.
         self._abort_if_unique_id_configured()
-        for entry in self._async_current_entries(include_ignore=False):
-            for record in entry.data.get(CONF_DEVICES, []):
-                if (record.get("mac") or "").upper() == address:
-                    return self.async_abort(reason="already_configured")
         self._discovery_address = address
         self._discovery_name = discovery_info.name or address
+        for entry in self._async_current_entries(include_ignore=False):
+            for record in entry.data.get(CONF_DEVICES, []):
+                if self._is_discovered_device(record):
+                    return self.async_abort(reason="already_configured")
         self.context["title_placeholders"] = {"name": self._discovery_name}
 
         # A timer that's on a saved account is added straight away, no card to

@@ -223,6 +223,12 @@ class BHyveBleConnection:
         return self._held
 
     @property
+    def ble_address(self) -> str:
+        """The address the device advertises from: the cloud MAC, unless _open
+        resolved another one (see match_advertised)."""
+        return self._ble_address or self.mac
+
+    @property
     def is_connected(self) -> bool:
         return self._client is not None and self._client.is_connected
 
@@ -282,7 +288,7 @@ class BHyveBleConnection:
     async def _open(self) -> None:
         from homeassistant.components.bluetooth import async_ble_device_from_address
 
-        address = self._ble_address or self.mac
+        address = self.ble_address
         heal_proxy_address_type(self.hass, address)
         ble_device = async_ble_device_from_address(self.hass, address, connectable=True)
         if ble_device is None:
