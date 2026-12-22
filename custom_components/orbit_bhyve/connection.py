@@ -20,7 +20,7 @@ a capped WRITE_ACK_TIMEOUT_SEC and the notification drain is the real ack.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 import logging
 import os
 import struct
@@ -35,6 +35,8 @@ from .const import AES_CHAR, READ_CHAR, WRITE_CHAR
 from .firmware import is_bootloader
 
 if TYPE_CHECKING:
+    from bleak.backends.device import BLEDevice
+
     from homeassistant.core import HomeAssistant
 
 _LOGGER = logging.getLogger(__name__)
@@ -122,7 +124,7 @@ def advertised_name_for(cloud_mac: str) -> str:
     return "bhyve_" + cloud_mac.replace(":", "").replace("-", "")[-6:].upper()
 
 
-def match_advertised(cloud_mac: str, infos) -> str | None:
+def match_advertised(cloud_mac: str, infos: Iterable[Any]) -> str | None:
     """Find the BLE address of the device advertising this cloud MAC's name.
 
     On a BLE-only hose timer the cloud MAC is the BLE address. A Wi-Fi-capable
@@ -255,7 +257,7 @@ class BHyveBleConnection:
         except (TimeoutError, BleHandshakeError) as err:
             raise BleHandshakeError(f"{self.mac}: handshake failed: {err}") from err
 
-    def _resolve_by_advertised_name(self):
+    def _resolve_by_advertised_name(self) -> BLEDevice | None:
         """Second chance when the cloud MAC is not the BLE MAC — see match_advertised."""
         from homeassistant.components.bluetooth import (
             async_ble_device_from_address,
@@ -669,6 +671,7 @@ class BHyveBleConnection:
         return [plaintext[i:i + budget] for i in range(0, len(plaintext), budget)] or [b""]
 
     async def _write_frame(self, frame: bytes) -> None:
+        assert self._client is not None
         # WRITE_CHAR (6c72) uses a Write Request (response=True). Over some
         # transports (notably the ESPHome Bluetooth proxy), the ATT Write
         # Response is never relayed back, so a plain response=True write blocks

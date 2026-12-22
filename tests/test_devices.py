@@ -1630,7 +1630,7 @@ def test_a_roomy_link_does_not_chunk():
 
 def test_a_link_without_split_writes_keeps_the_single_long_write():
     """Only the WT line splits. An HT link sends a 40-byte program write as ONE
-    long write, as upstream does and has verified on HT hardware."""
+    long write."""
     c = _conn(23, split_writes=False)
     asyncio.run(_write(c, b"x" * 40))
     assert len(c._client.written) == 1
@@ -1804,14 +1804,12 @@ class _FakeBluetooth(types.ModuleType):
         return self.by_address.get(address)
 
 
-def _install_bluetooth(infos, by_address):
-    ha = types.ModuleType("homeassistant")
-    ha.__path__ = []
-    comp = types.ModuleType("homeassistant.components")
-    comp.__path__ = []
+def _install_bluetooth(monkeypatch, infos, by_address):
     bt = _FakeBluetooth(infos, by_address)
-    sys.modules.update({"homeassistant": ha, "homeassistant.components": comp,
-                        "homeassistant.components.bluetooth": bt})
+    # monkeypatch restores the real modules, which the test_ha_*.py files need.
+    for name in ("homeassistant", "homeassistant.components"):
+        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+    monkeypatch.setitem(sys.modules, "homeassistant.components.bluetooth", bt)
     return bt
 
 
@@ -1827,7 +1825,8 @@ def test_open_falls_back_to_the_advertised_name_and_caches_it(monkeypatch):
     """
     import orbit_bhyve.connection as mod
     device = object()
-    bt = _install_bluetooth([_Advert("bhyve_0A1B2C", "44:67:55:1A:1B:2C")],
+    bt = _install_bluetooth(monkeypatch,
+                            [_Advert("bhyve_0A1B2C", "44:67:55:1A:1B:2C")],
                             {"44:67:55:1A:1B:2C": device})
     reached = {}
 
@@ -1855,9 +1854,9 @@ def test_open_falls_back_to_the_advertised_name_and_caches_it(monkeypatch):
     assert bt.looked_up[0] == "44:67:55:1A:1B:2C", "a later open must use the cache"
 
 
-def test_open_says_what_it_looked_for_when_nothing_advertises():
+def test_open_says_what_it_looked_for_when_nothing_advertises(monkeypatch):
     """The error names the advertised name it looked for."""
-    _install_bluetooth([_Advert("bhyve_AAAAAA", "11:22:33:44:55:66")], {})
+    _install_bluetooth(monkeypatch, [_Advert("bhyve_AAAAAA", "11:22:33:44:55:66")], {})
     c = BHyveBleConnection(None, "44:67:55:0A:1B:2C", "00" * 16,
                            frame_magic=0x11, trailer_const=0x11)
     with pytest.raises(BleNotConnectable) as err:
