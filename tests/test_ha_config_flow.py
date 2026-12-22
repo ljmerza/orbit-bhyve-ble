@@ -32,7 +32,7 @@ from custom_components.orbit_bhyve.const import (
     CONF_POLL_WATERING,
     DOMAIN,
 )
-from ha_common import G2, XD, MockConfigEntry, make_entry, setup
+from ha_common import G2, XD, MockConfigEntry, make_entry, record, setup
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
@@ -523,6 +523,36 @@ async def test_bluetooth_timer_stored_under_another_address(hass: HomeAssistant)
     entry.add_to_hass(hass)
     result = await _discover(hass, XD["mac"])
     assert result["reason"] == "already_configured"
+
+
+# A WT25's record carries its Wi-Fi MAC; it advertises over BLE from another
+# address, under a name built from the Wi-Fi MAC.
+WT = record("wt", "44:67:55:0A:1B:2C", hardware="WT25G2-0001", firmware="0096", stations=12)
+WT_BLE, WT_NAME = "44:67:55:1A:1B:2C", "bhyve_0A1B2C"
+
+
+async def test_bluetooth_configured_wifi_controller_is_not_offered_again(
+    hass: HomeAssistant, cloud: Any
+) -> None:
+    _account([WT]).add_to_hass(hass)
+    cloud.outcome = [WT]
+    result = await _discover(hass, WT_BLE, WT_NAME)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"
+    assert cloud.seen == []
+
+
+async def test_bluetooth_adds_wifi_controller_on_the_account(
+    hass: HomeAssistant, cloud: Any
+) -> None:
+    entry = _account([G2])
+    entry.add_to_hass(hass)
+    cloud.outcome = [G2, WT]
+    with patch.object(hass.config_entries, "async_reload", return_value=True):
+        result = await _discover(hass, WT_BLE, WT_NAME)
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "device_added"
+    assert [r["cloud_id"] for r in entry.data[CONF_DEVICES]] == ["g2", "wt"]
 
 
 async def test_bluetooth_lookups_share_one_cloud_call(

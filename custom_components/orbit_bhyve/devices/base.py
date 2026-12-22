@@ -312,6 +312,9 @@ class BHyveBleDeviceBase(abc.ABC):
     # sets this to b"\xaa\x77\x5a\x0f".
     reply_header: bytes | None = None
     GATT_SETTLE_MS: int = 300
+    # Split a write longer than the negotiated ATT limit into frames instead of
+    # sending one long write. Off by default: the HT families take the long write.
+    SPLIT_WRITES: bool = False
     # Whether the model exposes an inline flow sensor (#57/#59). Gen2 (HT25G2)
     # only per app captures; the XD has no flow screen. Verify on hardware
     # before trusting (the `flow` CLI probes both) — see docs/ble_protocol.md.
@@ -394,6 +397,7 @@ class BHyveBleDeviceBase(abc.ABC):
                 reply_header=self.reply_header,
                 idle_disconnect_sec=idle_disconnect_sec,
                 gatt_settle_ms=self.GATT_SETTLE_MS,
+                split_writes=self.SPLIT_WRITES,
             )
             self.connection.set_post_handshake_hook(self._post_handshake)
             self.connection.set_plaintext_observer(self._observe_plaintext)
@@ -588,7 +592,8 @@ class BHyveBleDeviceBase(abc.ABC):
 
         if not self.mac:
             return None
-        info = async_last_service_info(self.hass, self.mac, connectable=True)
+        address = self.connection.ble_address if self.connection is not None else self.mac
+        info = async_last_service_info(self.hass, address, connectable=True)
         return info.rssi if info is not None else None
 
     def _stamp_command(self, label: str, n_notifs: int) -> None:
